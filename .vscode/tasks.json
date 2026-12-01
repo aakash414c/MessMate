@@ -1,0 +1,15 @@
+{
+	"version": "2.0.0",
+	"tasks": [
+		{
+			"label": "Run MessMate with temporary database",
+			"type": "shell",
+			"command": "node",
+			"args": [
+				"run-memory-db.js"
+			],
+			"isBackground": true,
+			"problemMatcher": []
+		}
+	]
+}
