@@ -74,7 +74,7 @@ Create a `.env` file based on `.env.example` and set values such as:
 | --- | --- | --- |
 | `NODE_ENV` | `development` | Use `production` on Render or the self-hosted Docker stack. Production startup validates required settings. |
 | `PORT` | `3000` | Web server port |
-| `TZ` | `Asia/Kolkata` | Campus timezone used by server-side booking cutoffs, today's QR validation, and date-based reports. |
+| `TZ` | `Asia/Kolkata` | Campus timezone used by the server and student dashboard for booking cutoffs, today's QR validation, and date-based reports. |
 | `MONGODB_URI` | `mongodb://127.0.0.1:27017/messplanner` | MongoDB connection string; required in production. |
 | `MONGO_ROOT_PASSWORD` | empty | Self-hosted Docker only; at least 32 URL-safe characters for MongoDB's root account. |
 | `MONGO_APP_PASSWORD` | empty | Self-hosted Docker only; at least 32 URL-safe characters for the app-scoped database user. |
@@ -93,10 +93,13 @@ Create a `.env` file based on `.env.example` and set values such as:
 | `MESS_MONTHLY_FEE` | `2500` | Monthly fee in INR |
 | `RAZORPAY_KEY_ID` | empty | Razorpay key ID |
 | `RAZORPAY_KEY_SECRET` | empty | Razorpay secret |
+| `ALLOW_DEMO_PAYMENTS` | `true` locally | Enables clearly labeled simulated checkout for development only; no money moves. Production startup rejects `true`. |
 
 ## Production Gate
 
-Production startup requires an authenticated, persistent MongoDB URI, a stable 32-byte `QR_SIGNING_SECRET`, and Razorpay key credentials. The production verifier rejects localhost databases, partial VAPID/bootstrap key pairs, and demo payments. Demo accounts and simulated payments are disabled in production. Student accounts must be provisioned by an administrator before public registration can activate them.
+Production startup requires an authenticated, persistent MongoDB URI, a stable 32-byte `QR_SIGNING_SECRET`, and Razorpay key credentials. The production verifier rejects localhost databases, partial VAPID/bootstrap key pairs, and demo payments. Demo accounts and simulated payments are disabled in production. To accept real payments, configure the Razorpay key ID and secret in the server environment. Student accounts must be provisioned by an administrator before public registration can activate them.
+
+Local development enables a simulated Razorpay-free checkout by default. It records an academic demo payment only; it does not charge a card or transfer money. To use the real provider, set `RAZORPAY_KEY_ID` and `RAZORPAY_KEY_SECRET` from your Razorpay account and leave `ALLOW_DEMO_PAYMENTS=false`.
 
 ## Demo Accounts
 
@@ -175,7 +178,7 @@ The backup directory is `backups/` by default. Set `BACKUP_DIR` to a protected e
 
 - **PWA / QR:** the app has a web manifest, app icons, install prompt, a limited offline shell, and a public-site QR endpoint. The QR is enabled only when the host has an HTTPS URL (`RENDER_EXTERNAL_URL` on Render or `MESSMATE_PUBLIC_URL` elsewhere). Dashboard data and API responses are never cached; bookings and check-ins still need a live connection.
 - **Security:** Helmet supplies common security headers, production uses HTTPS-only cookies and HSTS, JSON input is size-limited, API responses are `no-store`, `/api/health` checks MongoDB readiness, and static hosting is limited to public pages plus the `assets`, `css`, `js`, and `vendor` folders. The npm and pnpm lockfiles are synchronized; both `npm audit` and `pnpm audit` report zero known vulnerabilities. A strict Content Security Policy is not enabled yet because existing pages use inline event handlers; refactor those handlers before adding CSP. The rate limiter uses per-process memory, so configure a shared store before running multiple service instances.
-- **Verification:** `npm test` runs focused integration checks against a disposable in-memory MongoDB database. It covers readiness, authentication, password policy, malformed JSON and API 404 handling, signed QR check-in, complaint-image handling, and demo wallet fee settlement. Real camera hardware, live push, Razorpay sandbox transactions, and production deployment still require external setup.
+- **Verification:** `npm test` runs focused integration checks against a disposable in-memory MongoDB database. It covers readiness, authentication, password policy, malformed JSON and API 404 handling, cutoff enforcement, signed QR check-in, complaint-image handling, demo checkout, and wallet fee settlement. Real camera hardware, live push, Razorpay sandbox transactions, and production deployment still require external setup.
 - **Deployment cost:** the included Render Blueprint uses the Starter plan. Check Render's current pricing and service limits before deploying.
 - The project is intended for academic and classroom demonstration use.
 - MongoDB must be available for persistent data operations.

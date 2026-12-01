@@ -60,13 +60,13 @@ test.before(async () => {
             DEMO_ACCOUNT_PASSWORD: 'MessMateDemo!2026',
             QR_SIGNING_SECRET,
             BREAKFAST_CUTOFF: '23:59',
-            LUNCH_CUTOFF: '23:59',
+            LUNCH_CUTOFF: '00:00',
             SNACKS_CUTOFF: '23:59',
             DINNER_CUTOFF: '23:59',
             MESS_MONTHLY_FEE: '2500',
             RAZORPAY_KEY_ID: '',
             RAZORPAY_KEY_SECRET: '',
-            ALLOW_DEMO_PAYMENTS: 'false',
+            ALLOW_DEMO_PAYMENTS: 'true',
             VAPID_PUBLIC_KEY: '',
             VAPID_PRIVATE_KEY: ''
         },
@@ -145,31 +145,88 @@ test('live update endpoint requires auth and streams connected event', async () 
     assert.match(content, /event: connected/);
 });
 
-test('payments are unavailable without Razorpay credentials', async () => {
+test('demo checkout settles a fee without claiming a real payment', async () => {
+    const registration = await fetch(`${BASE_URL}/api/auth/register`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ userId: '240010130010', password: 'MessMateDemo!2026' })
+    });
+    assert.equal(registration.status, 201);
     const login = await fetch(`${BASE_URL}/api/auth/login`, {
         method: 'POST',
         headers: { 'content-type': 'application/json' },
-        body: JSON.stringify({ userId: '240010130009', password: 'MessMateDemo!2026', type: 'student' })
+        body: JSON.stringify({ userId: '240010130010', password: 'MessMateDemo!2026', type: 'student' })
     });
     const cookie = login.headers.get('set-cookie')?.split(';', 1)[0];
     assert.ok(cookie);
 
     const summary = await fetch(`${BASE_URL}/api/payments/me`, { headers: { cookie } });
     assert.equal(summary.status, 200);
-    assert.equal((await summary.json()).gateway, 'unavailable');
+    assert.equal((await summary.json()).gateway, 'demo');
 
     const checkout = await fetch(`${BASE_URL}/api/payments/checkout`, {
         method: 'POST',
         headers: { cookie, 'content-type': 'application/json' },
         body: '{}'
     });
-    assert.equal(checkout.status, 503);
+    assert.equal(checkout.status, 200);
+    const checkoutBody = await checkout.json();
+    assert.equal(checkoutBody.gateway, 'demo');
+    assert.equal(checkoutBody.order.amount, 250000);
+
+    const verify = await fetch(`${BASE_URL}/api/payments/verify`, {
+        method: 'POST',
+        headers: { cookie, 'content-type': 'application/json' },
+        body: JSON.stringify({ paymentRecordId: checkoutBody.bill.id })
+    });
+    assert.equal(verify.status, 200);
+    const bill = (await verify.json()).bill;
+    assert.equal(bill.status, 'paid');
+    assert.equal(bill.provider, 'demo');
+});
+
+test('booking cutoff applies to today but not future dates', async () => {
+    const studentCookie = await login('240010130009', 'student');
+    const date = campusDate();
+    const deniedToday = await fetch(`${BASE_URL}/api/bookings/me`, {
+        method: 'PUT',
+        headers: { cookie: studentCookie, 'content-type': 'application/json' },
+        body: JSON.stringify({ date, meal: 'lunch', booked: true })
+    });
+    assert.equal(deniedToday.status, 400);
+
+    const futureDate = new Date(`${date}T00:00:00.000Z`);
+    futureDate.setUTCDate(futureDate.getUTCDate() + 1);
+    const tomorrow = futureDate.toISOString().slice(0, 10);
+    const savedFutureBooking = await fetch(`${BASE_URL}/api/bookings/me`, {
+        method: 'PUT',
+        headers: { cookie: studentCookie, 'content-type': 'application/json' },
+        body: JSON.stringify({ date: tomorrow, meal: 'lunch', booked: true })
+    });
+    assert.equal(savedFutureBooking.status, 200);
+    assert.equal((await savedFutureBooking.json()).timeZone, 'Asia/Kolkata');
+
+    const futureCutoff = new Date(`${date}T00:00:00.000Z`);
+    futureCutoff.setUTCDate(futureCutoff.getUTCDate() + 14);
+    const beyondWindow = await fetch(`${BASE_URL}/api/bookings/me`, {
+        method: 'PUT',
+        headers: { cookie: studentCookie, 'content-type': 'application/json' },
+        body: JSON.stringify({ date: new Date(futureCutoff.getTime() + 86400000).toISOString().slice(0, 10), meal: 'breakfast', booked: true })
+    });
+    assert.equal(beyondWindow.status, 400);
 });
 
 test('signed QR passes require an active booking and reject duplicate check-ins', async () => {
     const studentCookie = await login('240010130009', 'student');
     const staffCookie = await login('BH4256854', 'staff');
     const date = campusDate();
+    const passWithoutBooking = await fetch(`${BASE_URL}/api/check-ins/qr-pass`, {
+        method: 'POST',
+        headers: { cookie: studentCookie, 'content-type': 'application/json' },
+        body: JSON.stringify({ date, meal: 'breakfast' })
+    });
+    assert.equal(passWithoutBooking.status, 409);
+
     const booking = await fetch(`${BASE_URL}/api/bookings/me`, {
         method: 'PUT',
         headers: { cookie: studentCookie, 'content-type': 'application/json' },

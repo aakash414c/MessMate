@@ -4,6 +4,7 @@ let currentUser = null;
 let currentPaymentBill = null;
 let currentPaymentGateway = 'unavailable';
 let walletCurrentBalance = 0;
+let campusTimeZone = 'Asia/Kolkata';
 let bookingCutoffs = { breakfast: '07:30', lunch: '10:30', snacks: '15:00', dinner: '17:30' };
 let currentQrMeal = '';
 let qrExpiryTimer = null;
@@ -91,6 +92,9 @@ async function loadMenu(date = document.getElementById('bookingDate')?.value) {
         const data = await api(`/api/menu${date ? `?date=${encodeURIComponent(date)}` : ''}`);
         menuData = data.menu;
         bookingCutoffs = data.cutoffs || bookingCutoffs;
+        campusTimeZone = data.timeZone || campusTimeZone;
+        const timezoneNote = document.getElementById('bookingTimezoneNote');
+        if (timezoneNote) timezoneNote.textContent = `Reserve or cancel meals before that meal’s cutoff. You can book up to 14 days ahead. Cutoffs use ${campusTimeZone}.`;
         updateCutoffLabels();
     } catch (error) {
         alert(error.message);
@@ -110,10 +114,11 @@ function updateCutoffLabels() {
 }
 
 function checkTimeLimits() {
-    const now = new Date();
     const selectedDate = document.getElementById('bookingDate')?.value;
-    const isToday = !selectedDate || selectedDate === localDateKey(now);
-    const currentTime = now.getHours() * 60 + now.getMinutes();
+    const now = new Date();
+    const today = campusDateKey(now);
+    const isToday = !selectedDate || selectedDate === today;
+    const currentTime = campusMinutesSinceMidnight(now);
     for (const meal of ['breakfast', 'lunch', 'snacks', 'dinner']) {
         const section = [...document.querySelectorAll('.meal-section')].find(item => item.querySelector('h4')?.textContent.toLowerCase() === meal);
         if (!section) continue;
@@ -163,13 +168,13 @@ async function showQrPass(meal) {
     const image = document.getElementById('qrPassImage');
     const countdown = document.getElementById('qrPassCountdown');
     document.getElementById('qrPassTitle').textContent = `${capitalize(meal)} entry pass`;
-    document.getElementById('qrPassDetails').textContent = `${new Date().toLocaleDateString()} · ${capitalize(meal)} · valid for today's booking`;
+    document.getElementById('qrPassDetails').textContent = `${campusDateKey(new Date())} · ${capitalize(meal)} · valid for today's booking`;
     image.removeAttribute('src');
     countdown.textContent = 'Preparing a secure pass…';
     modal.style.display = 'flex';
     modal.setAttribute('aria-hidden', 'false');
     if (qrExpiryTimer) clearInterval(qrExpiryTimer);
-    const today = localDateKey(new Date());
+    const today = campusDateKey(new Date());
     const selectedDate = document.getElementById('bookingDate').value;
     if (selectedDate !== today) {
         countdown.textContent = 'QR passes are only available for a meal booked for today.';
@@ -182,7 +187,7 @@ async function showQrPass(meal) {
     try {
         const data = await api('/api/check-ins/qr-pass', {
             method: 'POST',
-            body: JSON.stringify({ date: localDateKey(new Date()), meal })
+            body: JSON.stringify({ date: campusDateKey(new Date()), meal })
         });
         image.src = data.qrDataUrl;
         const updateCountdown = () => {
@@ -202,7 +207,7 @@ async function showMenu(meal) {
     if (!menuData[meal]) {
         await loadMenu(document.getElementById('bookingDate').value);
     }
-    const selectedDate = document.getElementById('bookingDate').value || localDateKey(new Date());
+    const selectedDate = document.getElementById('bookingDate').value || campusDateKey(new Date());
     document.getElementById('menuTitle').textContent = `${capitalize(meal)} menu · ${new Date(`${selectedDate}T00:00:00`).toLocaleDateString()}`;
     const menuItems = parseMenuItems(menuData[meal]);
     const illustration = { breakfast: 'breakfast.svg', lunch: 'lunch.svg', snacks: 'lunch.svg', dinner: 'dinner.svg' }[meal];
@@ -370,27 +375,51 @@ async function submitAttendance() {
         : 'Your meal bookings are saved.';
 }
 
-function localDateKey(date) {
-    return `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}-${String(date.getDate()).padStart(2, '0')}`;
+function campusDateKey(date) {
+    const parts = new Intl.DateTimeFormat('en-US', {
+        timeZone: campusTimeZone,
+        year: 'numeric',
+        month: '2-digit',
+        day: '2-digit'
+    }).formatToParts(date);
+    const part = type => parts.find(item => item.type === type).value;
+    return `${part('year')}-${part('month')}-${part('day')}`;
+}
+
+function campusMinutesSinceMidnight(date) {
+    const parts = new Intl.DateTimeFormat('en-US', {
+        timeZone: campusTimeZone,
+        hour: '2-digit',
+        minute: '2-digit',
+        hourCycle: 'h23'
+    }).formatToParts(date);
+    const part = type => Number(parts.find(item => item.type === type).value);
+    return part('hour') * 60 + part('minute');
+}
+
+function addCalendarDays(dateKey, days) {
+    const date = new Date(`${dateKey}T00:00:00.000Z`);
+    date.setUTCDate(date.getUTCDate() + days);
+    return date.toISOString().slice(0, 10);
 }
 
 function initializeBookingDate() {
     const input = document.getElementById('bookingDate');
-    const today = new Date();
-    const lastDate = new Date();
-    lastDate.setDate(lastDate.getDate() + 14);
-    input.min = localDateKey(today);
-    input.max = localDateKey(lastDate);
+    const today = campusDateKey(new Date());
+    input.min = today;
+    input.max = addCalendarDays(today, 14);
     input.value = input.min;
 }
 
 async function loadBookings() {
     try {
-        const { bookings, cutoffs } = await api('/api/bookings/me');
+        const { bookings, cutoffs, timeZone } = await api('/api/bookings/me');
+        campusTimeZone = timeZone || campusTimeZone;
         const date = document.getElementById('bookingDate').value;
         const saved = Object.fromEntries(bookings.filter(row => row.date === date).map(row => [row.meal, row.status]));
         savedMealStatuses = saved;
-        const isToday = date === localDateKey(new Date());
+        const now = new Date();
+        const isToday = date === campusDateKey(now);
         qrEligibleMeals = new Set(isToday
             ? Object.entries(saved).filter(([, status]) => status === 'booked').map(([meal]) => meal)
             : []);
@@ -400,8 +429,7 @@ async function loadBookings() {
             selectAttendance(meal, attendanceData[meal]);
             const cutoffText = document.getElementById(`${meal}Time`);
             cutoffText.textContent = `Cutoff ${cutoffs[meal]} · ${saved[meal] === 'booked' ? 'Booked' : 'Not booked'}`;
-            const [hour, minute] = cutoffs[meal].split(':').map(Number);
-            const cutoffPassed = date === localDateKey(new Date()) && new Date().getHours() * 60 + new Date().getMinutes() >= hour * 60 + minute;
+            const cutoffPassed = date === campusDateKey(now) && campusMinutesSinceMidnight(now) >= cutoffMinutes(cutoffs[meal]);
             document.querySelectorAll('.meal-section').forEach(section => {
                 if (section.querySelector('h4')?.textContent.toLowerCase() === meal) {
                     section.querySelectorAll('.attendance-btn').forEach(button => { button.disabled = cutoffPassed; });
@@ -414,7 +442,8 @@ async function loadBookings() {
 }
 
 function updateQrPassButtons(date, saved) {
-    const today = localDateKey(new Date());
+    const now = new Date();
+    const today = campusDateKey(now);
     document.querySelectorAll('.meal-section').forEach(section => {
         const meal = section.querySelector('h4')?.textContent.trim().toLowerCase();
         const button = section.querySelector('.qr-pass-btn');
@@ -424,7 +453,7 @@ function updateQrPassButtons(date, saved) {
         const isBooked = saved[meal] === 'booked';
         const eligible = isToday && isBooked;
         const [cutoffHour, cutoffMinute] = String(bookingCutoffs[meal] || '00:00').split(':').map(Number);
-        const cutoffPassed = isToday && new Date().getHours() * 60 + new Date().getMinutes() >= cutoffHour * 60 + cutoffMinute;
+        const cutoffPassed = isToday && campusMinutesSinceMidnight(now) >= cutoffHour * 60 + cutoffMinute;
         button.disabled = !eligible;
         button.textContent = eligible ? 'QR pass' : !isToday ? 'Today only' : cutoffPassed ? 'No booking' : 'Save booking first';
         button.title = eligible
@@ -577,7 +606,12 @@ async function payMessFee() {
             return;
         }
 
-        if (checkout.gateway === 'razorpay' && window.Razorpay) {
+        if (checkout.gateway === 'razorpay' && !window.Razorpay) {
+            alert('Razorpay checkout could not load. Check your internet connection, then refresh and try again.');
+            return;
+        }
+
+        if (checkout.gateway === 'razorpay') {
             const options = {
                 key: checkout.keyId,
                 amount: checkout.order.amount,

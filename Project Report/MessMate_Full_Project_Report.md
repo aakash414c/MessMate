@@ -244,7 +244,7 @@ The project documents PORT, MONGODB_URI, DEMO_ACCOUNT_PASSWORD, meal cutoffs, mo
 ## 8.1 Verification evidence
 The supplied PROJECT_STATUS.md records earlier local MongoDB checks for authentication and logout, bookings/cutoffs, recurring and date-specific menu precedence, complaints, announcements, duplicate check-in prevention, inventory and purchase receiving, waste, duties, filtered reports/CSV, role denial and legacy password migration. Receipt authorization was checked against an isolated database. Registration was exercised with a role-escalation attempt and remained student-only.
 
-The current `npm test` suite was run while preparing this report and passed all 15 tests. In addition to readiness, authentication, password policy, malformed JSON and unknown-route checks, it exercises signed QR pass generation and server validation, duplicate check-in rejection, complaint-image storage and authorized delivery, and wallet fee settlement with idempotent retries. These are local HTTP integration checks; they do not verify the browser camera on target devices, live Web Push, Razorpay sandbox transactions, production HTTPS, or deployment rate-limit configuration. Bulk update, purchase-expense export and revised forecast paths still need broader end-to-end verification.
+The current `npm test` suite checks readiness, authentication, password policy, malformed JSON and unknown-route behavior; cutoff enforcement for today's versus future bookings; signed QR pass generation, active-booking requirements and duplicate rejection; complaint-image delivery; wallet fee settlement; and Razorpay-free simulated checkout. These are local HTTP integration checks; they do not verify the browser camera on target devices, live Web Push, Razorpay sandbox transactions, production HTTPS, or deployment rate-limit configuration. Booking cutoffs and QR eligibility use the configured campus timezone on both client and server. Bulk update, purchase-expense export and revised forecast paths still need broader end-to-end verification.
 
 Deployment includes Docker Compose persistent MongoDB storage, backup tooling, production environment verification, `/api/health` and `/api/ready`. The npm and pnpm lockfiles are synchronized, and both dependency audits report zero known vulnerabilities.
 
@@ -263,12 +263,14 @@ Deployment includes Docker Compose persistent MongoDB storage, backup tooling, p
 | TC10 | Signup role escalation | Public registration remains student. |
 | TC11 | Legacy password migration | Plaintext converted to salted hash without changing login password. |
 | TC12 | Receipt authorization | Receipt available only to owning account. |
-| TC13 | Signed QR pass and check-in | Pass is generated, signature is validated, and a duplicate check-in is rejected. |
-| TC14 | Complaint photo | Attachment is stored and served through the authorized image route without caching. |
-| TC15 | Wallet fee settlement | A sufficient demo credit settles the fee once; retry does not debit twice. |
+| TC13 | Booking cutoff and date window | A same-day booking after the campus-local meal cutoff is rejected; a valid future-date booking is accepted and dates outside the 14-day window are rejected. |
+| TC14 | Signed QR pass and check-in | Pass issuance requires an active booking, signature is validated, and a duplicate check-in is rejected. |
+| TC15 | Complaint photo | Attachment is stored and served through the authorized image route without caching. |
+| TC16 | Wallet fee settlement | A sufficient demo credit settles the fee once; retry does not debit twice. |
+| TC17 | Demo checkout | Simulated checkout verifies when Razorpay is not configured and clearly records the payment as a demo transaction. |
 
 ## 8.3 Interpretation
-Recorded checks support core workflow and access-control behavior in a local demonstration environment. They do not establish production performance, availability, security certification or measured waste reduction. QR server validation, complaint-image delivery and wallet settlement have automated HTTP coverage; browser-camera usability, VAPID delivery, Razorpay transactions and live deployment controls need separate verification.
+Recorded checks support core workflow and access-control behavior in a local demonstration environment. They do not establish production performance, availability, security certification or measured waste reduction. Campus-timezone booking cutoffs, QR server validation, complaint-image delivery, wallet settlement and local simulated checkout have automated HTTP coverage; browser-camera usability, VAPID delivery, Razorpay transactions and live deployment controls need separate verification.
 
 # 9. Deployment and User Guide
 ## 9.1 Local setup
@@ -282,7 +284,7 @@ Recorded checks support core workflow and access-control behavior in a local dem
 | Variable | Purpose | Default / note |
 |---|---|---|
 | PORT | HTTP port | 3000 |
-| TZ | Campus timezone | Asia/Kolkata; aligns server booking cutoffs and today's QR date checks with campus-local time. |
+| TZ | Campus timezone | Asia/Kolkata; aligns student dashboard and server booking cutoffs and today's QR date checks with campus-local time. |
 | MONGODB_URI | MongoDB connection | Local messplanner database |
 | DEMO_ACCOUNT_PASSWORD | Newly seeded demo account password | Set a strong private value before startup. |
 | BREAKFAST_CUTOFF | Breakfast cutoff | 07:30 local time |
@@ -293,6 +295,7 @@ Recorded checks support core workflow and access-control behavior in a local dem
 | VAPID_PUBLIC_KEY / VAPID_PRIVATE_KEY / VAPID_SUBJECT | Optional browser push | `npm run generate-vapid-keys` writes a stable local pair to `.env`; in production, set the matching pair as host secrets. Keep the private key secret. |
 | MESS_MONTHLY_FEE | Classroom fee value | INR 2500 |
 | RAZORPAY_KEY_ID / SECRET | Optional provider workflow | Empty until configured with valid credentials. |
+| ALLOW_DEMO_PAYMENTS | Local simulated checkout | Enabled in development only; demo payments do not transfer money and production rejects this setting. |
 
 ## 9.3 Demo and upgrade notes
 Seeded accounts are for classroom use. Student IDs are format-checked, not verified against a university directory. Before upgrading an existing database, stop the app and make a backup. Follow the README upgrade procedure and keep the backup until login, bookings, menus and reports are checked.
@@ -301,7 +304,7 @@ Seeded accounts are for classroom use. Student IDs are format-checked, not verif
 ## 10.1 Current limitations
 - Signed QR generation, server validation and duplicate prevention have automated integration coverage. Browser-camera scanning still needs end-to-end verification on target devices; it requires camera permission and localhost or HTTPS. No physical handheld scanner is connected.
 - Wallet credits are administrator-entered classroom ledger entries that can settle a fee in-app. They are not real or transferable funds; students cannot top up, transfer or refund them.
-- Payment sandbox behavior requires provider credentials and was not verified in recorded checks; demo transactions are not money transfers.
+- Simulated checkout works locally and is explicitly labeled; it does not transfer money. Real Razorpay sandbox behavior requires provider credentials and still needs verification.
 - Browser push is optional, requires stable VAPID keys and user opt-in, and still needs delivery verification in the target environment.
 - Bulk actions cover visible duties and complaints; other records do not have bulk mutation controls.
 - CO2e estimates require a staff-entered factor/source; no automatic factor database or avoided-emissions calculation exists.

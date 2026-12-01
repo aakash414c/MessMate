@@ -15,6 +15,7 @@ const validateProductionEnvironment = require('./scripts/verify-production');
 const app = express();
 const PORT = process.env.PORT || 3000;
 const IS_PRODUCTION = process.env.NODE_ENV === 'production';
+const CAMPUS_TIME_ZONE = process.env.TZ || 'Asia/Kolkata';
 const MONGODB_URI = process.env.MONGODB_URI || (IS_PRODUCTION ? '' : 'mongodb://127.0.0.1:27017/messplanner');
 const MESS_MONTHLY_FEE = Number(process.env.MESS_MONTHLY_FEE || 2500);
 const RAZORPAY_KEY_ID = process.env.RAZORPAY_KEY_ID || '';
@@ -531,8 +532,14 @@ function verifyPassword(password, encoded) {
 }
 
 function todayString() {
-    const now = new Date();
-    return `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`;
+    const parts = new Intl.DateTimeFormat('en-US', {
+        timeZone: CAMPUS_TIME_ZONE,
+        year: 'numeric',
+        month: '2-digit',
+        day: '2-digit'
+    }).formatToParts(new Date());
+    const part = type => parts.find(item => item.type === type).value;
+    return `${part('year')}-${part('month')}-${part('day')}`;
 }
 
 function todayRange() {
@@ -544,8 +551,7 @@ function todayRange() {
 }
 
 function currentMonthKey() {
-    const now = new Date();
-    return `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}`;
+    return todayString().slice(0, 7);
 }
 
 function monthLabel(monthKey) {
@@ -609,21 +615,28 @@ function validMeal(meal) {
 function isValidDateKey(value) {
     if (!/^\d{4}-\d{2}-\d{2}$/.test(value || '')) return false;
     const [year, month, day] = value.split('-').map(Number);
-    const parsed = new Date(year, month - 1, day);
-    return parsed.getFullYear() === year && parsed.getMonth() === month - 1 && parsed.getDate() === day;
+    const parsed = new Date(`${value}T00:00:00.000Z`);
+    return parsed.getUTCFullYear() === year && parsed.getUTCMonth() === month - 1 && parsed.getUTCDate() === day;
 }
 
 function canChangeBooking(date, meal) {
     if (!isValidDateKey(date) || !validMeal(meal)) return false;
-    const [hour, minute] = BOOKING_CUTOFFS[meal].split(':').map(Number);
-    if (!Number.isInteger(hour) || !Number.isInteger(minute) || hour > 23 || minute > 59) return false;
-    const cutoff = new Date(`${date}T00:00:00`);
-    cutoff.setHours(hour, minute, 0, 0);
-    const today = new Date();
-    const maxDate = new Date();
-    maxDate.setDate(maxDate.getDate() + 14);
-    const requested = new Date(`${date}T00:00:00`);
-    return requested >= new Date(today.getFullYear(), today.getMonth(), today.getDate()) && requested <= maxDate && today < cutoff;
+    const today = todayString();
+    const maxDate = new Date(`${today}T00:00:00.000Z`);
+    maxDate.setUTCDate(maxDate.getUTCDate() + 14);
+    if (date < today || date > maxDate.toISOString().slice(0, 10)) return false;
+    if (date > today) return true;
+
+    const nowParts = new Intl.DateTimeFormat('en-US', {
+        timeZone: CAMPUS_TIME_ZONE,
+        hour: '2-digit',
+        minute: '2-digit',
+        hourCycle: 'h23'
+    }).formatToParts(new Date());
+    const part = type => Number(nowParts.find(item => item.type === type).value);
+    const nowMinutes = part('hour') * 60 + part('minute');
+    const [cutoffHour, cutoffMinute] = BOOKING_CUTOFFS[meal].split(':').map(Number);
+    return nowMinutes < cutoffHour * 60 + cutoffMinute;
 }
 
 async function requireAuth(req, res, next) {
@@ -933,7 +946,7 @@ app.get('/api/menu', requireAuth, async (req, res, next) => {
             menu[row.meal] = row.items;
             sources[row.meal] = 'date';
         }
-        res.json({ menu, date, scheduledMeals: scheduled.map(row => row.meal), sources, cutoffs: BOOKING_CUTOFFS });
+        res.json({ menu, date, scheduledMeals: scheduled.map(row => row.meal), sources, cutoffs: BOOKING_CUTOFFS, timeZone: CAMPUS_TIME_ZONE });
     } catch (error) {
         next(error);
     }
@@ -1228,13 +1241,11 @@ app.patch('/api/complaints/:id', requireAuth, requireAnyRole('staff', 'manager',
 
 app.get('/api/bookings/me', requireAuth, requireRole('student'), async (req, res, next) => {
     try {
-        const start = new Date();
-        start.setHours(0, 0, 0, 0);
-        const end = new Date(start);
-        end.setDate(end.getDate() + 14);
-        const dateKey = date => `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}-${String(date.getDate()).padStart(2, '0')}`;
-        const bookings = await Booking.find({ userId: req.user.userId, date: { $gte: dateKey(start), $lte: dateKey(end) } }).sort({ date: 1 }).lean();
-        res.json({ bookings: bookings.map(formatDoc), cutoffs: BOOKING_CUTOFFS });
+        const start = todayString();
+        const end = new Date(`${start}T00:00:00.000Z`);
+        end.setUTCDate(end.getUTCDate() + 14);
+        const bookings = await Booking.find({ userId: req.user.userId, date: { $gte: start, $lte: end.toISOString().slice(0, 10) } }).sort({ date: 1 }).lean();
+        res.json({ bookings: bookings.map(formatDoc), cutoffs: BOOKING_CUTOFFS, timeZone: CAMPUS_TIME_ZONE });
     } catch (error) {
         next(error);
     }
@@ -1252,7 +1263,7 @@ app.put('/api/bookings/me', requireAuth, requireRole('student'), async (req, res
             { upsert: true, returnDocument: 'after', setDefaultsOnInsert: true, runValidators: true }
         );
         await AppState.updateOne({ key: 'countsLastUpdated' }, { key: 'countsLastUpdated', value: new Date().toLocaleTimeString() }, { upsert: true });
-        res.json({ booking: formatDoc(booking), cutoffs: BOOKING_CUTOFFS });
+        res.json({ booking: formatDoc(booking), cutoffs: BOOKING_CUTOFFS, timeZone: CAMPUS_TIME_ZONE });
     } catch (error) {
         next(error);
     }
