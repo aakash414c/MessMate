@@ -246,7 +246,7 @@ The supplied PROJECT_STATUS.md records earlier local MongoDB checks for authenti
 
 The current `npm test` suite was run while preparing this report and passed all 15 tests. In addition to readiness, authentication, password policy, malformed JSON and unknown-route checks, it exercises signed QR pass generation and server validation, duplicate check-in rejection, complaint-image storage and authorized delivery, and wallet fee settlement with idempotent retries. These are local HTTP integration checks; they do not verify the browser camera on target devices, live Web Push, Razorpay sandbox transactions, production HTTPS, or deployment rate-limit configuration. Bulk update, purchase-expense export and revised forecast paths still need broader end-to-end verification.
 
-Deployment includes Docker Compose persistent MongoDB storage, backup tooling, production environment verification, `/api/health` and `/api/ready`. The production dependency audit reports zero known vulnerabilities.
+Deployment includes Docker Compose persistent MongoDB storage, backup tooling, production environment verification, `/api/health` and `/api/ready`. The npm and pnpm lockfiles are synchronized, and both dependency audits report zero known vulnerabilities.
 
 ## 8.2 Test case summary
 | ID | Scenario | Expected / recorded outcome |
