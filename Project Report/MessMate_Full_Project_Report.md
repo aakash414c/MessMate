@@ -131,7 +131,7 @@ The supplied PROJECT_STATUS.md records implementation across principal workflows
 |---|---|
 | Authentication and administration | Implemented; role access, student signup and admin account controls. |
 | Menus and meal bookings | Implemented; recurring menus, date overrides, date window and configurable cutoffs. |
-| Attendance | Signed expiring QR camera scans and booking-checked manual fallback; camera workflow still needs end-to-end verification. |
+| Attendance | Signed expiring QR passes, server-validated scans and booking-checked manual fallback; browser-camera and target-device workflow still needs end-to-end verification. |
 | Feedback, complaints and notices | Implemented; complaint lifecycle, optional photo attachments, in-app read tracking and optional VAPID-backed push. |
 | Inventory, purchasing and duties | Implemented for manager workflows. |
 | Waste, forecasting, reports and search | Implemented with recorded-data limits and CSV exports. |
@@ -164,7 +164,7 @@ The browser presents static HTML and loads modular JavaScript controllers. Contr
 4. The server verifies the signature, expiry, service date and active booking, then rejects duplicate check-ins.
 5. Reports and demand summaries use bookings and, where available, observed check-in ratios.
 
-> **Attendance boundary:** A browser-camera scanner is implemented for signed, short-lived passes. It requires camera permission and a secure context such as localhost or HTTPS; physical handheld scanner hardware is not connected, and the new camera flow still needs end-to-end verification.
+> **Attendance boundary:** A browser-camera scanner is implemented for signed, short-lived passes. Automated HTTP integration checks cover pass generation, signature validation and duplicate rejection. The browser-camera and target-device workflow still needs end-to-end verification and requires camera permission and a secure context such as localhost or HTTPS; physical handheld scanner hardware is not connected.
 
 ## 5.4 Data organization
 MongoDB collections managed through Mongoose hold users and sessions, menus and bookings, attendance, ratings and complaints, announcements, inventory and movements, suppliers and purchase orders, duties, waste, fee/payment records and administrative activity. References associate records with owners and permitted operators.
@@ -242,9 +242,11 @@ The project documents PORT, MONGODB_URI, DEMO_ACCOUNT_PASSWORD, meal cutoffs, mo
 
 # 8. Verification and Results
 ## 8.1 Verification evidence
-The supplied PROJECT_STATUS.md records local MongoDB checks for authentication and logout, bookings/cutoffs, recurring and date-specific menu precedence, complaints, announcements, duplicate check-in prevention, inventory and purchase receiving, waste, duties, filtered reports/CSV, role denial and legacy password migration. Receipt authorization was checked against an isolated database. Registration was exercised with a role-escalation attempt and remained student-only.
+The supplied PROJECT_STATUS.md records earlier local MongoDB checks for authentication and logout, bookings/cutoffs, recurring and date-specific menu precedence, complaints, announcements, duplicate check-in prevention, inventory and purchase receiving, waste, duties, filtered reports/CSV, role denial and legacy password migration. Receipt authorization was checked against an isolated database. Registration was exercised with a role-escalation attempt and remained student-only.
 
-These are reported checks, not tests rerun while preparing this report. The newer QR-camera, wallet fee settlement, complaint photo, browser push, bulk update, purchase-expense export and revised forecast paths have not had end-to-end verification recorded. Razorpay sandbox use, production HTTPS, stable production VAPID setup and deployment rate-limit configuration also remain unverified; physical handheld scanner hardware is outside the browser implementation.
+The current `npm test` suite was run while preparing this report and passed all 15 tests. In addition to readiness, authentication, password policy, malformed JSON and unknown-route checks, it exercises signed QR pass generation and server validation, duplicate check-in rejection, complaint-image storage and authorized delivery, and wallet fee settlement with idempotent retries. These are local HTTP integration checks; they do not verify the browser camera on target devices, live Web Push, Razorpay sandbox transactions, production HTTPS, or deployment rate-limit configuration. Bulk update, purchase-expense export and revised forecast paths still need broader end-to-end verification.
+
+Deployment includes Docker Compose persistent MongoDB storage, backup tooling, production environment verification, `/api/health` and `/api/ready`. The production dependency audit reports zero known vulnerabilities.
 
 ## 8.2 Test case summary
 | ID | Scenario | Expected / recorded outcome |
@@ -261,9 +263,12 @@ These are reported checks, not tests rerun while preparing this report. The newe
 | TC10 | Signup role escalation | Public registration remains student. |
 | TC11 | Legacy password migration | Plaintext converted to salted hash without changing login password. |
 | TC12 | Receipt authorization | Receipt available only to owning account. |
+| TC13 | Signed QR pass and check-in | Pass is generated, signature is validated, and a duplicate check-in is rejected. |
+| TC14 | Complaint photo | Attachment is stored and served through the authorized image route without caching. |
+| TC15 | Wallet fee settlement | A sufficient demo credit settles the fee once; retry does not debit twice. |
 
 ## 8.3 Interpretation
-Recorded checks support core workflow and access-control behavior in a local demonstration environment. They do not establish production performance, availability, security certification or measured waste reduction. The newly added camera-scanning flow, VAPID delivery, wallet settlement and other recent additions still need end-to-end checks; provider credentials and live deployment controls need separate verification.
+Recorded checks support core workflow and access-control behavior in a local demonstration environment. They do not establish production performance, availability, security certification or measured waste reduction. QR server validation, complaint-image delivery and wallet settlement have automated HTTP coverage; browser-camera usability, VAPID delivery, Razorpay transactions and live deployment controls need separate verification.
 
 # 9. Deployment and User Guide
 ## 9.1 Local setup
@@ -294,7 +299,7 @@ Seeded accounts are for classroom use. Student IDs are format-checked, not verif
 
 # 10. Limitations and Future Work
 ## 10.1 Current limitations
-- Browser-camera QR scanning is implemented but still needs end-to-end verification on target devices; it requires camera permission and localhost or HTTPS. No physical handheld scanner is connected.
+- Signed QR generation, server validation and duplicate prevention have automated integration coverage. Browser-camera scanning still needs end-to-end verification on target devices; it requires camera permission and localhost or HTTPS. No physical handheld scanner is connected.
 - Wallet credits are administrator-entered classroom ledger entries that can settle a fee in-app. They are not real or transferable funds; students cannot top up, transfer or refund them.
 - Payment sandbox behavior requires provider credentials and was not verified in recorded checks; demo transactions are not money transfers.
 - Browser push is optional, requires stable VAPID keys and user opt-in, and still needs delivery verification in the target environment.
@@ -302,7 +307,7 @@ Seeded accounts are for classroom use. Student IDs are format-checked, not verif
 - CO2e estimates require a staff-entered factor/source; no automatic factor database or avoided-emissions calculation exists.
 - Demand estimates use a 28-day same-weekday history with greater weight on recent bookings and observed check-in ratios when available; otherwise the interface shows a booking-only fallback.
 - MongoDB is required; the app has no in-memory persistence fallback.
-- Production HTTPS, managed secrets, database restrictions, a shared rate-limit store, backups and target-environment checks remain necessary. New QR, payment, photo and push paths are not yet end-to-end verified.
+- Production HTTPS, managed secrets, database restrictions, a shared rate-limit store, backups and target-environment checks remain necessary. Browser-camera usability, external payment and push delivery, bulk updates, purchase-expense export and revised forecast behavior still need broader end-to-end verification.
 
 ## 10.2 Future work
 - Connect verified campus identity provisioning.
@@ -314,7 +319,7 @@ Seeded accounts are for classroom use. Student IDs are format-checked, not verif
 - Run deployment-specific security, accessibility, cross-browser, load and recovery checks.
 
 # 11. Conclusion
-MessMate brings student meal planning and mess operations into one role-based web application. The delivered prototype includes four-meal menus, cutoff-controlled bookings, signed QR and manual check-in, ratings and photo complaints, inventory and priced purchasing, duties, sourced waste estimates, forecasts, announcements, role-scoped reports, CSV exports, fee receipts and demo-ledger fee settlement. Browser push and Razorpay are optional integrations. The system remains an academic prototype: recent flows still need end-to-end verification, and production secrets, HTTPS, database controls, payment credentials and push keys must be configured before live institutional use.
+MessMate brings student meal planning and mess operations into one role-based web application. The implementation includes four-meal menus, cutoff-controlled bookings, signed QR and manual check-in, ratings and photo complaints, inventory and priced purchasing, duties, sourced waste estimates, forecasts, announcements, role-scoped reports, CSV exports, fee receipts and demo-ledger fee settlement. Browser push and Razorpay are optional integrations. The core application is suitable for a controlled institutional pilot after a target-environment security review, but external payment, push delivery, browser-camera hardware and physical handheld scanning still require real-device or provider verification.
 
 # References
 1. Sharma, A., & Verma, R. (2019). Challenges in Hostel Administration and Mess Operations in Higher Education Institutions. Journal of Campus Administration & Technology, 12(2), 45–58. Reference as listed in supplied academic materials.

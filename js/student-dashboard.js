@@ -2,6 +2,7 @@ let currentMeal = '';
 let currentRating = 0;
 let currentUser = null;
 let currentPaymentBill = null;
+let currentPaymentGateway = 'unavailable';
 let walletCurrentBalance = 0;
 let bookingCutoffs = { breakfast: '07:30', lunch: '10:30', snacks: '15:00', dinner: '17:30' };
 let currentQrMeal = '';
@@ -474,6 +475,7 @@ async function loadMyComplaints() {
 async function loadPaymentSummary() {
     try {
         const data = await api('/api/payments/me');
+        currentPaymentGateway = data.gateway || 'unavailable';
         renderPaymentBill(data.bill);
         renderPaymentHistory(data.history);
     } catch (error) {
@@ -505,11 +507,16 @@ function renderPaymentBill(bill) {
     document.getElementById('paymentAmount').textContent = formatCurrency(bill.amount);
     statusElement.textContent = status.toUpperCase();
     statusElement.className = `payment-status ${status}`;
-    payButton.disabled = status === 'paid';
-    payButton.textContent = status === 'paid' ? 'Paid' : 'Pay Now';
-    document.getElementById('paymentModeNote').textContent = bill.provider === 'demo'
-        ? 'Demo payment mode · no money is transferred.'
-        : bill.provider === 'wallet' ? 'Paid from the MessMate ledger.' : 'Online payment via Razorpay.';
+    const unavailable = currentPaymentGateway === 'unavailable';
+    payButton.disabled = status === 'paid' || unavailable;
+    payButton.textContent = status === 'paid' ? 'Paid' : unavailable ? 'Payment unavailable' : 'Pay Now';
+    document.getElementById('paymentModeNote').textContent = unavailable
+        ? 'Payment setup required · online checkout is unavailable.'
+        : bill.provider === 'demo'
+            ? 'Demo payment mode · no money is transferred.'
+            : bill.provider === 'wallet'
+                ? 'Paid from the MessMate ledger.'
+                : 'Online payment via Razorpay.';
     updateWalletPaymentButton();
 }
 
@@ -557,6 +564,10 @@ function renderPaymentHistory(history) {
 }
 
 async function payMessFee() {
+    if (currentPaymentGateway === 'unavailable') {
+        alert('Online payment is unavailable until Razorpay credentials are configured.');
+        return;
+    }
     try {
         const checkout = await api('/api/payments/checkout', { method: 'POST' });
 
@@ -614,6 +625,7 @@ async function verifyPayment(payload) {
 }
 
 async function logout() {
+    window.MessMateLive?.disconnect();
     try {
         await api('/api/auth/logout', { method: 'POST' });
     } catch {
@@ -645,3 +657,11 @@ function escapeHtml(value) {
         "'": '&#039;'
     }[char]));
 }
+
+let liveRefreshTimer = null;
+window.addEventListener('messmate:update', () => {
+    if (liveRefreshTimer) clearTimeout(liveRefreshTimer);
+    liveRefreshTimer = setTimeout(() => {
+        Promise.all([loadBookings(), loadAnnouncements(), loadMyComplaints(), loadPaymentSummary(), loadWallet(), loadMenu()]);
+    }, 250);
+});

@@ -6,7 +6,11 @@
   "scripts": {
     "generate-vapid-keys": "node scripts/generate-vapid-keys.js",
     "start": "node server.js",
-    "dev": "node server.js"
+    "start:production": "node scripts/start-production.js",
+    "dev": "node server.js",
+    "test": "node --test test/*.test.js",
+    "backup": "node scripts/backup-mongodb.js",
+    "verify-production": "node scripts/verify-production.js"
   },
   "engines": {
     "node": ">=20.19.0"

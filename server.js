@@ -1,4 +1,4 @@
-require('dotenv').config();
+﻿require('dotenv').config();
 process.env.TZ = process.env.TZ || 'Asia/Kolkata';
 
 const express = require('express');
@@ -10,6 +10,7 @@ const QRCode = require('qrcode');
 const webpush = require('web-push');
 const { rateLimit } = require('express-rate-limit');
 const helmet = require('helmet');
+const validateProductionEnvironment = require('./scripts/verify-production');
 
 const app = express();
 const PORT = process.env.PORT || 3000;
@@ -18,6 +19,7 @@ const MONGODB_URI = process.env.MONGODB_URI || (IS_PRODUCTION ? '' : 'mongodb://
 const MESS_MONTHLY_FEE = Number(process.env.MESS_MONTHLY_FEE || 2500);
 const RAZORPAY_KEY_ID = process.env.RAZORPAY_KEY_ID || '';
 const RAZORPAY_KEY_SECRET = process.env.RAZORPAY_KEY_SECRET || '';
+const ALLOW_DEMO_PAYMENTS = process.env.ALLOW_DEMO_PAYMENTS === 'true';
 const DEMO_ACCOUNT_PASSWORD = process.env.DEMO_ACCOUNT_PASSWORD || 'MessMateDemo!2026';
 const QR_SIGNING_SECRET = process.env.QR_SIGNING_SECRET || (IS_PRODUCTION ? '' : crypto.randomBytes(32).toString('hex'));
 const BOOTSTRAP_ADMIN_USER_ID = process.env.BOOTSTRAP_ADMIN_USER_ID || '';
@@ -26,6 +28,10 @@ const VAPID_PUBLIC_KEY = process.env.VAPID_PUBLIC_KEY || '';
 const VAPID_PRIVATE_KEY = process.env.VAPID_PRIVATE_KEY || '';
 const VAPID_SUBJECT = process.env.VAPID_SUBJECT || 'mailto:messmate-admin@example.com';
 const PUSH_ENABLED = Boolean(VAPID_PUBLIC_KEY && VAPID_PRIVATE_KEY);
+if (IS_PRODUCTION) {
+    const productionErrors = validateProductionEnvironment();
+    if (productionErrors.length) throw new Error(`Production configuration is invalid:\n${productionErrors.join('\n')}`);
+}
 if (PUSH_ENABLED) webpush.setVapidDetails(VAPID_SUBJECT, VAPID_PUBLIC_KEY, VAPID_PRIVATE_KEY);
 else if (VAPID_PUBLIC_KEY || VAPID_PRIVATE_KEY) console.warn('Web push is disabled until both VAPID keys are configured.');
 const BOOKING_CUTOFFS = {
@@ -35,8 +41,20 @@ const BOOKING_CUTOFFS = {
     dinner: process.env.DINNER_CUTOFF || '17:30'
 };
 
-if (IS_PRODUCTION && !MONGODB_URI) throw new Error('MONGODB_URI must point to a persistent production MongoDB database.');
-if (IS_PRODUCTION && Buffer.byteLength(QR_SIGNING_SECRET, 'utf8') < 32) throw new Error('Set QR_SIGNING_SECRET to a stable random value with at least 32 bytes in production.');
+if (!Number.isFinite(MESS_MONTHLY_FEE) || MESS_MONTHLY_FEE <= 0) throw new Error('MESS_MONTHLY_FEE must be a positive number.');
+for (const [meal, cutoff] of Object.entries(BOOKING_CUTOFFS)) {
+    if (!/^([01]\d|2[0-3]):[0-5]\d$/.test(cutoff)) throw new Error(`Invalid cutoff time for ${meal}: ${cutoff}`);
+}
+
+function passwordPolicyError(password) {
+    if (typeof password !== 'string' || password.length < 12 || password.length > 200) {
+        return 'Use a password between 12 and 200 characters.';
+    }
+    if (!/[a-z]/.test(password) || !/[A-Z]/.test(password) || !/\d/.test(password) || !/[^A-Za-z0-9]/.test(password)) {
+        return 'Use an uppercase letter, lowercase letter, number, and symbol in the password.';
+    }
+    return '';
+}
 
 const defaultMenu = {
     breakfast: '- Poha with Peanuts\n- Bread and Butter\n- Tea/Coffee\n- Banana',
@@ -72,6 +90,8 @@ const userSchema = new mongoose.Schema({
     userId: { type: String, required: true, unique: true },
     password: { type: String, required: true },
     type: { type: String, required: true, enum: ['student', 'staff', 'manager', 'admin'] },
+    active: { type: Boolean, default: true },
+    mustActivate: { type: Boolean, default: false },
     walletBalance: { type: Number, default: 0, min: 0 }
 }, { timestamps: true });
 
@@ -184,7 +204,7 @@ const activityLogSchema = new mongoose.Schema({
     method: { type: String, required: true },
     action: { type: String, required: true, maxlength: 160 },
     statusCode: { type: Number, required: true },
-    createdAt: { type: Date, default: Date.now }
+    createdAt: { type: Date, default: Date.now, expires: '365d' }
 });
 activityLogSchema.index({ createdAt: -1 });
 activityLogSchema.index({ actorId: 1, createdAt: -1 });
@@ -326,16 +346,34 @@ const paymentRateLimiter = rateLimit({
     legacyHeaders: false,
     message: { message: 'Too many payment attempts. Wait a few minutes and try again.' }
 });
+const writeRateLimiter = rateLimit({
+    windowMs: 60 * 1000,
+    limit: 120,
+    standardHeaders: 'draft-8',
+    legacyHeaders: false,
+    message: { message: 'Too many requests. Please slow down and try again.' }
+});
 
 app.disable('x-powered-by');
-if (IS_PRODUCTION) app.set('trust proxy', 1);
+if (IS_PRODUCTION || getPublicAppUrl()) app.set('trust proxy', 1);
 app.use(helmet({
     contentSecurityPolicy: false,
     crossOriginEmbedderPolicy: false,
     crossOriginOpenerPolicy: { policy: 'same-origin-allow-popups' },
+    referrerPolicy: { policy: 'strict-origin-when-cross-origin' },
     strictTransportSecurity: IS_PRODUCTION ? { maxAge: 31536000, includeSubDomains: false } : false
 }));
+if (IS_PRODUCTION) {
+    app.use((req, res, next) => {
+        res.setHeader('Content-Security-Policy-Report-Only', "default-src 'self'; base-uri 'self'; object-src 'none'; frame-ancestors 'none'; img-src 'self' data: blob:; media-src 'self' blob:; connect-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; form-action 'self'");
+        next();
+    });
+}
 app.use(express.json({ limit: '1mb' }));
+app.use('/api', (req, res, next) => {
+    if (!['GET', 'HEAD', 'OPTIONS'].includes(req.method)) return writeRateLimiter(req, res, next);
+    next();
+});
 for (const directory of ['assets', 'css', 'js', 'vendor']) {
     app.use(`/${directory}`, express.static(path.join(__dirname, directory), {
         dotfiles: 'ignore',
@@ -364,6 +402,9 @@ app.use('/api', (req, res, next) => {
     res.on('finish', () => {
         const actor = req.activityActor || req.user;
         if (!actor || res.statusCode >= 400 || ['GET', 'HEAD', 'OPTIONS'].includes(req.method)) return;
+        if (actor && res.statusCode >= 200 && res.statusCode < 300 && !['GET', 'HEAD', 'OPTIONS'].includes(req.method)) {
+            publishLiveUpdate(req.method === 'POST' ? 'created' : req.method === 'DELETE' ? 'deleted' : 'updated', req);
+        }
         const routePath = typeof req.route?.path === 'string' ? req.route.path : req.path;
         ActivityLog.create({
             actorId: actor.userId,
@@ -378,14 +419,19 @@ app.use('/api', (req, res, next) => {
 
 async function seedDatabase() {
     await User.updateMany({ walletBalance: { $exists: false } }, { $set: { walletBalance: 0 } });
+    if (!ALLOW_DEMO_PAYMENTS) {
+        await Payment.deleteMany({ provider: 'demo' });
+    }
     if (IS_PRODUCTION) {
         if (Boolean(BOOTSTRAP_ADMIN_USER_ID) !== Boolean(BOOTSTRAP_ADMIN_PASSWORD)) {
             throw new Error('Set both BOOTSTRAP_ADMIN_USER_ID and BOOTSTRAP_ADMIN_PASSWORD, or leave both empty.');
         }
         if (BOOTSTRAP_ADMIN_USER_ID) {
-            if (!/^[A-Za-z0-9_-]{4,32}$/.test(BOOTSTRAP_ADMIN_USER_ID) || BOOTSTRAP_ADMIN_PASSWORD.length < 16 || BOOTSTRAP_ADMIN_PASSWORD.length > 200) {
-                throw new Error('Bootstrap admin needs a 4–32 character ID and a 16–200 character password.');
+            if (!/^[A-Za-z0-9_-]{4,32}$/.test(BOOTSTRAP_ADMIN_USER_ID)) {
+                throw new Error('Bootstrap admin needs a 4-32 character ID.');
             }
+            const bootstrapPasswordError = passwordPolicyError(BOOTSTRAP_ADMIN_PASSWORD);
+            if (bootstrapPasswordError) throw new Error(`Bootstrap admin password: ${bootstrapPasswordError}`);
             let admin = await User.findOne({ userId: BOOTSTRAP_ADMIN_USER_ID });
             if (!admin) {
                 admin = await User.create({ userId: BOOTSTRAP_ADMIN_USER_ID, type: 'admin', password: await hashPassword(BOOTSTRAP_ADMIN_PASSWORD) });
@@ -593,6 +639,10 @@ async function requireAuth(req, res, next) {
         if (!user) {
             return res.status(401).json({ message: 'User not found.' });
         }
+        if (user.active === false || user.mustActivate === true) {
+            await Session.deleteOne({ token: session.token });
+            return res.status(403).json({ message: 'This account is not activated.' });
+        }
 
         req.user = user;
         req.sessionHash = session.token;
@@ -709,7 +759,7 @@ function paymentBill(payment, userId = '') {
         amount: payment?.amount || MESS_MONTHLY_FEE,
         currency: payment?.currency || 'INR',
         status: payment?.status || 'pending',
-        provider: payment?.provider || (hasRazorpayConfig() ? 'razorpay' : 'demo'),
+        provider: payment?.provider || (hasRazorpayConfig() ? 'razorpay' : ALLOW_DEMO_PAYMENTS ? 'demo' : 'unavailable'),
         orderId: payment?.orderId,
         paymentId: payment?.paymentId,
         paidAt: payment?.paidAt,
@@ -753,7 +803,20 @@ function getPublicAppUrl() {
 
 app.get('/api/health', (req, res) => {
     const connected = mongoose.connection.readyState === 1;
-    res.status(connected ? 200 : 503).json({ status: connected ? 'ok' : 'unavailable', app: 'MessMate', database: connected ? 'connected' : 'disconnected' });
+    res.status(connected ? 200 : 503).json({
+        status: connected ? 'ok' : 'unavailable',
+        app: 'MessMate',
+        database: connected ? 'connected' : 'disconnected',
+        uptimeSeconds: Math.floor(process.uptime())
+    });
+});
+
+app.get('/api/ready', (req, res) => {
+    const connected = mongoose.connection.readyState === 1;
+    res.status(connected ? 200 : 503).json({
+        ready: connected,
+        database: connected ? 'connected' : 'disconnected'
+    });
 });
 
 app.get('/api/public-app', (req, res) => {
@@ -778,10 +841,27 @@ app.post('/api/auth/register', authRateLimiter, async (req, res, next) => {
         const userId = typeof req.body.userId === 'string' ? req.body.userId.trim() : '';
         const password = req.body.password;
         if (!/^\d{12}$/.test(userId)) return res.status(400).json({ message: 'Enter your 12-digit student ID.' });
-        if (typeof password !== 'string' || password.length < 12 || password.length > 200) {
-            return res.status(400).json({ message: 'Use a password with at least 12 characters.' });
+        const passwordError = passwordPolicyError(password);
+        if (passwordError) return res.status(400).json({ message: passwordError });
+        let user;
+        if (IS_PRODUCTION) {
+            user = await User.findOne({ userId, type: 'student' });
+            if (!user || user.active || !user.mustActivate) {
+                return res.status(403).json({ message: 'This student account is not eligible for self-registration. Contact the administrator.' });
+            }
+            user.password = await hashPassword(password);
+            user.active = true;
+            user.mustActivate = false;
+            await user.save();
+        } else {
+            user = await User.findOne({ userId });
+            if (user) {
+                return user.type === 'student'
+                    ? res.status(409).json({ message: 'An account already uses that student ID. Sign in or contact the administrator.' })
+                    : res.status(409).json({ message: 'This ID is reserved for an existing account.' });
+            }
+            user = await User.create({ userId, password: await hashPassword(password), type: 'student', active: true });
         }
-        const user = await User.create({ userId, password: await hashPassword(password), type: 'student' });
         const token = crypto.randomBytes(24).toString('hex');
         await Session.create({ token: sessionHash(token), userId: user.userId });
         setSessionCookie(res, token);
@@ -799,10 +879,16 @@ app.post('/api/auth/login', authRateLimiter, async (req, res, next) => {
         if (typeof userId !== 'string' || typeof password !== 'string' || password.length > 200) {
             return res.status(400).json({ message: 'Enter a valid user ID and password.' });
         }
+        if (!['student', 'staff', 'manager', 'admin'].includes(type)) {
+            return res.status(400).json({ message: 'Choose a valid account role.' });
+        }
         const user = await User.findOne({ userId, type }).lean();
 
         if (!user || !(await verifyPassword(password, user.password))) {
             return res.status(401).json({ message: 'Invalid User ID or password.' });
+        }
+        if (user.active === false || user.mustActivate === true) {
+            return res.status(403).json({ message: 'This account is not activated. Complete registration or contact the administrator.' });
         }
 
         const token = crypto.randomBytes(24).toString('hex');
@@ -1215,10 +1301,10 @@ app.get('/api/search', requireAuth, async (req, res, next) => {
         const announcements = await Announcement.find({ $or: [{ expiresAt: null }, { expiresAt: { $gt: new Date() } }], $and: [{ $or: [{ title: match }, { body: match }] }] }).sort({ createdAt: -1 }).limit(10).lean();
         announcements.forEach(row => add('Announcement', row.title, row.createdAt?.toISOString()));
         const schedules = await MenuSchedule.find({ items: match }).sort({ date: 1 }).limit(10).lean();
-        schedules.forEach(row => add('Date menu', `${row.date} · ${row.meal}`, row.items));
+        schedules.forEach(row => add('Date menu', `${row.date} ┬╖ ${row.meal}`, row.items));
         const weekly = await WeeklyMenu.find({ items: match }).limit(10).lean();
         const weekdays = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
-        weekly.forEach(row => add('Weekly menu', `${weekdays[row.dayOfWeek]} · ${row.meal}`, row.items));
+        weekly.forEach(row => add('Weekly menu', `${weekdays[row.dayOfWeek]} ┬╖ ${row.meal}`, row.items));
         const baseMenus = await Menu.find({ items: match }).limit(5).lean();
         baseMenus.forEach(row => add('Default menu', row.meal, row.items));
 
@@ -1229,18 +1315,18 @@ app.get('/api/search', requireAuth, async (req, res, next) => {
                 Complaint.find({ ...ownQuery, $or: [{ subject: match }, { description: match }, { status: match }, { meal: match }] }).sort({ timestamp: -1 }).limit(10).lean(),
                 Payment.find({ ...ownQuery, $or: [{ month: match }, { status: match }, { provider: match }] }).sort({ createdAt: -1 }).limit(5).lean()
             ]);
-            bookings.forEach(row => add('My booking', `${row.date} · ${row.meal}`, row.status));
-            complaints.forEach(row => add('My complaint', row.subject, `${row.status} · ${row.meal}`));
-            payments.forEach(row => add('My payment', monthLabel(row.month), `${row.status} · ${row.provider}`));
+            bookings.forEach(row => add('My booking', `${row.date} ┬╖ ${row.meal}`, row.status));
+            complaints.forEach(row => add('My complaint', row.subject, `${row.status} ┬╖ ${row.meal}`));
+            payments.forEach(row => add('My payment', monthLabel(row.month), `${row.status} ┬╖ ${row.provider}`));
         } else {
             const dutyQuery = req.user.type === 'staff' ? { assigneeUserId: req.user.userId, $or: [{ title: match }, { status: match }] } : { $or: [{ title: match }, { status: match }, { assigneeUserId: match }] };
             const duties = await StaffDuty.find(dutyQuery).sort({ createdAt: -1 }).limit(10).lean();
-            duties.forEach(row => add('Staff duty', row.title, `${row.assigneeUserId} · ${row.status}`));
+            duties.forEach(row => add('Staff duty', row.title, `${row.assigneeUserId} ┬╖ ${row.status}`));
             const bookings = await Booking.find({ userId: match }).sort({ date: -1 }).limit(10).lean();
-            bookings.forEach(row => add('Meal booking', `${row.date} · ${row.meal}`, `${row.userId} · ${row.status}`));
+            bookings.forEach(row => add('Meal booking', `${row.date} ┬╖ ${row.meal}`, `${row.userId} ┬╖ ${row.status}`));
             if (req.user.type === 'staff') {
                 const complaints = await Complaint.find({ $or: [{ subject: match }, { description: match }, { userId: match }, { status: match }] }).sort({ timestamp: -1 }).limit(10).lean();
-                complaints.forEach(row => add('Complaint', row.subject, `${row.userId} · ${row.status}`));
+                complaints.forEach(row => add('Complaint', row.subject, `${row.userId} ┬╖ ${row.status}`));
             }
             if (req.user.type !== 'staff') {
                 const [items, suppliers, complaints, users] = await Promise.all([
@@ -1249,9 +1335,9 @@ app.get('/api/search', requireAuth, async (req, res, next) => {
                     Complaint.find({ $or: [{ subject: match }, { description: match }, { userId: match }] }).sort({ timestamp: -1 }).limit(10).lean(),
                     req.user.type === 'admin' ? User.find({ userId: match }).select('userId type').limit(10).lean() : Promise.resolve([])
                 ]);
-                items.forEach(row => add('Inventory', row.name, `${row.quantity} ${row.unit}${row.quantity <= row.minimumQuantity ? ' · low stock' : ''}`));
+                items.forEach(row => add('Inventory', row.name, `${row.quantity} ${row.unit}${row.quantity <= row.minimumQuantity ? ' ┬╖ low stock' : ''}`));
                 suppliers.forEach(row => add('Supplier', row.name, row.contactName));
-                complaints.forEach(row => add('Complaint', row.subject, `${row.userId} · ${row.status}`));
+                complaints.forEach(row => add('Complaint', row.subject, `${row.userId} ┬╖ ${row.status}`));
                 users.forEach(row => add('Account', row.userId, row.type));
             }
             if (['manager', 'admin'].includes(req.user.type)) {
@@ -1259,8 +1345,8 @@ app.get('/api/search', requireAuth, async (req, res, next) => {
                     WasteLog.find({ $or: [{ date: match }, { meal: match }, { category: match }, { note: match }, { factorSource: match }] }).sort({ date: -1 }).limit(10).lean(),
                     PurchaseOrder.find({ $or: [{ supplierName: match }, { status: match }, { 'items.itemName': match }] }).sort({ createdAt: -1 }).limit(10).lean()
                 ]);
-                waste.forEach(row => add('Waste record', `${row.date} · ${row.meal} · ${row.category}`, `${row.kilograms} kg${row.factorSource ? ` · factor source: ${row.factorSource}` : ''}`));
-                orders.forEach(row => add('Purchase order', row.supplierName, `${row.status} · ${row.items.map(item => item.itemName).join(', ')}`));
+                waste.forEach(row => add('Waste record', `${row.date} ┬╖ ${row.meal} ┬╖ ${row.category}`, `${row.kilograms} kg${row.factorSource ? ` ┬╖ factor source: ${row.factorSource}` : ''}`));
+                orders.forEach(row => add('Purchase order', row.supplierName, `${row.status} ┬╖ ${row.items.map(item => item.itemName).join(', ')}`));
             }
         }
         res.json({ results, count: results.length });
@@ -1444,7 +1530,7 @@ app.get('/api/waste', requireAuth, requireAnyRole('staff', 'manager', 'admin'), 
             }
             return result;
         }, { surplus: 0, discarded: 0, carbonKgCo2e: 0, carbonRecords: 0 });
-        res.json({ logs: logs.map(formatDoc), totals: { surplus: Number(totals.surplus.toFixed(2)), discarded: Number(totals.discarded.toFixed(2)), carbonKgCo2e: Number(totals.carbonKgCo2e.toFixed(2)), carbonRecords: totals.carbonRecords }, monthlyCarbon: monthlyCarbon.reverse().map(row => ({ month: row._id, kgCo2e: Number(row.kgCo2e.toFixed(3)), records: row.records })), basis: 'Waste totals cover the latest 200 recorded entries. Monthly CO₂e estimates cover the latest 12 months with sourced factors; both depend on staff-entered data and are not avoided-emissions measurements.' });
+        res.json({ logs: logs.map(formatDoc), totals: { surplus: Number(totals.surplus.toFixed(2)), discarded: Number(totals.discarded.toFixed(2)), carbonKgCo2e: Number(totals.carbonKgCo2e.toFixed(2)), carbonRecords: totals.carbonRecords }, monthlyCarbon: monthlyCarbon.reverse().map(row => ({ month: row._id, kgCo2e: Number(row.kgCo2e.toFixed(3)), records: row.records })), basis: 'Waste totals cover the latest 200 recorded entries. Monthly COΓéée estimates cover the latest 12 months with sourced factors; both depend on staff-entered data and are not avoided-emissions measurements.' });
     } catch (error) { next(error); }
 });
 
@@ -1630,6 +1716,10 @@ function csvCell(value) {
     return `"${text.replace(/"/g, '""')}"`;
 }
 
+function sendCsv(res, filename, rows) {
+    res.type('text/csv').attachment(filename).send(rows.map(row => row.map(csvCell).join(',')).join('\r\n'));
+}
+
 function operationalReportFilters(query) {
     let defaultStart = new Date();
     defaultStart.setDate(defaultStart.getDate() - 29);
@@ -1708,10 +1798,6 @@ app.get('/api/reports/bookings.csv', requireAuth, requireAnyRole('staff', 'manag
         res.type('text/csv').attachment('messmate-bookings.csv').send(lines.map(line => line.map(csvCell).join(',')).join('\r\n'));
     } catch (error) { next(error); }
 });
-
-function sendCsv(res, filename, rows) {
-    res.type('text/csv').attachment(filename).send(rows.map(row => row.map(csvCell).join(',')).join('\r\n'));
-}
 
 app.get('/api/reports/check-ins.csv', requireAuth, requireAnyRole('staff', 'manager', 'admin'), async (req, res, next) => {
     try {
@@ -1792,10 +1878,19 @@ app.get('/api/users', requireAuth, requireRole('admin'), async (req, res, next) 
 app.post('/api/users', requireAuth, requireRole('admin'), async (req, res, next) => {
     try {
         const { userId, password, type } = req.body;
-        if (typeof userId !== 'string' || !/^[A-Za-z0-9_-]{3,32}$/.test(userId) || typeof password !== 'string' || password.length < 12 || password.length > 200 || !['student', 'staff', 'manager', 'admin'].includes(type)) {
-            return res.status(400).json({ message: 'Use a 3–32 character ID, a password of at least 12 characters, and a valid role.' });
+        if (typeof userId !== 'string' || !/^[A-Za-z0-9_-]{3,32}$/.test(userId) || !['student', 'staff', 'manager', 'admin'].includes(type)) {
+            return res.status(400).json({ message: 'Use a 3ΓÇô32 character ID and a valid role.' });
         }
-        const user = await User.create({ userId, password: await hashPassword(password), type });
+        const passwordError = passwordPolicyError(password);
+        if (passwordError) return res.status(400).json({ message: passwordError });
+        const requiresActivation = IS_PRODUCTION && type === 'student';
+        const user = await User.create({
+            userId,
+            password: await hashPassword(password),
+            type,
+            active: !requiresActivation,
+            mustActivate: requiresActivation
+        });
         res.status(201).json({ user: publicUser(user) });
     } catch (error) {
         if (error.code === 11000) return res.status(409).json({ message: 'That user ID is already in use.' });
@@ -1821,7 +1916,8 @@ app.patch('/api/users/:userId/role', requireAuth, requireRole('admin'), async (r
 app.put('/api/users/:userId/password', requireAuth, requireRole('admin'), async (req, res, next) => {
     try {
         const { password } = req.body;
-        if (typeof password !== 'string' || password.length < 12 || password.length > 200) return res.status(400).json({ message: 'Use a password with at least 12 characters.' });
+        const passwordError = passwordPolicyError(password);
+        if (passwordError) return res.status(400).json({ message: passwordError });
         const user = await User.findOne({ userId: req.params.userId });
         if (!user) return res.status(404).json({ message: 'Account not found.' });
         user.password = await hashPassword(password);
@@ -1915,7 +2011,7 @@ app.get('/api/payments/me', requireAuth, requireRole('student'), async (req, res
         ]);
 
         res.json({
-            gateway: hasRazorpayConfig() ? 'razorpay' : 'demo',
+            gateway: hasRazorpayConfig() ? 'razorpay' : ALLOW_DEMO_PAYMENTS ? 'demo' : 'unavailable',
             keyId: hasRazorpayConfig() ? RAZORPAY_KEY_ID : null,
             bill: paymentBill(currentPayment ? formatDoc(currentPayment) : null, req.user.userId),
             history: history.map(payment => paymentBill(formatDoc(payment), req.user.userId))
@@ -1944,7 +2040,7 @@ app.get('/api/payments/:paymentId/receipt', requireAuth, requireRole('student'),
             ['Paid at', payment.paidAt ? new Date(payment.paidAt).toLocaleString() : 'Date unavailable']
         ];
         const receiptNote = payment.provider === 'demo' || payment.provider === 'wallet' ? 'Academic demo receipt. No money was transferred.' : 'Payment verified by MessMate.';
-        const content = `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>MessMate receipt · ${receiptHtmlEscape(payment.month)}</title><style>body{font:16px/1.5 system-ui,sans-serif;color:#20352b;background:#f3f7f4;margin:0;padding:2rem}.receipt{max-width:680px;margin:2rem auto;background:#fff;padding:2rem;border:1px solid #dce6df;border-radius:16px}.brand{color:#176146;font-size:1.4rem;font-weight:750}h1{margin:.4rem 0 1.5rem}table{width:100%;border-collapse:collapse}th,td{text-align:left;padding:.8rem .4rem;border-bottom:1px solid #e3ebe5}th{width:38%;color:#58695f}.note{margin-top:1.2rem;color:#596b61;font-size:.9rem}button{margin-top:1.5rem;padding:.8rem 1rem;border:0;border-radius:9px;background:#176146;color:white;font:inherit;font-weight:700;cursor:pointer}@media print{body{background:#fff;padding:0}.receipt{margin:0 auto;border:0;box-shadow:none}button{display:none}}</style></head><body><main class="receipt"><div class="brand">MessMate</div><h1>Mess fee receipt</h1><table><tbody>${rows.map(([label, value]) => `<tr><th scope="row">${receiptHtmlEscape(label)}</th><td>${receiptHtmlEscape(value)}</td></tr>`).join('')}</tbody></table><p class="note">${receiptNote}</p><button type="button" onclick="window.print()">Print / save as PDF</button></main></body></html>`;
+        const content = `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>MessMate receipt ┬╖ ${receiptHtmlEscape(payment.month)}</title><style>body{font:16px/1.5 system-ui,sans-serif;color:#20352b;background:#f3f7f4;margin:0;padding:2rem}.receipt{max-width:680px;margin:2rem auto;background:#fff;padding:2rem;border:1px solid #dce6df;border-radius:16px}.brand{color:#176146;font-size:1.4rem;font-weight:750}h1{margin:.4rem 0 1.5rem}table{width:100%;border-collapse:collapse}th,td{text-align:left;padding:.8rem .4rem;border-bottom:1px solid #e3ebe5}th{width:38%;color:#58695f}.note{margin-top:1.2rem;color:#596b61;font-size:.9rem}button{margin-top:1.5rem;padding:.8rem 1rem;border:0;border-radius:9px;background:#176146;color:white;font:inherit;font-weight:700;cursor:pointer}@media print{body{background:#fff;padding:0}.receipt{margin:0 auto;border:0;box-shadow:none}button{display:none}}</style></head><body><main class="receipt"><div class="brand">MessMate</div><h1>Mess fee receipt</h1><table><tbody>${rows.map(([label, value]) => `<tr><th scope="row">${receiptHtmlEscape(label)}</th><td>${receiptHtmlEscape(value)}</td></tr>`).join('')}</tbody></table><p class="note">${receiptNote}</p><button type="button" onclick="window.print()">Print / save as PDF</button></main></body></html>`;
         res.set('Content-Security-Policy', "default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; base-uri 'none'; form-action 'none'");
         res.set('X-Content-Type-Options', 'nosniff');
         res.type('html').send(content);
@@ -1953,6 +2049,9 @@ app.get('/api/payments/:paymentId/receipt', requireAuth, requireRole('student'),
 
 app.post('/api/payments/checkout', paymentRateLimiter, requireAuth, requireRole('student'), async (req, res, next) => {
     try {
+        if (!hasRazorpayConfig() && !ALLOW_DEMO_PAYMENTS) {
+            return res.status(503).json({ message: 'Real payment processing is not configured.' });
+        }
         const month = currentMonthKey();
         const existingPaid = await Payment.findOne({ userId: req.user.userId, month, status: 'paid' }).lean();
 
@@ -1964,7 +2063,7 @@ app.post('/api/payments/checkout', paymentRateLimiter, requireAuth, requireRole(
             });
         }
 
-        const provider = hasRazorpayConfig() ? 'razorpay' : 'demo';
+        const provider = hasRazorpayConfig() ? 'razorpay' : ALLOW_DEMO_PAYMENTS ? 'demo' : 'unavailable';
         let orderId = `demo_order_${crypto.randomBytes(10).toString('hex')}`;
         let order = {
             id: orderId,
@@ -2047,6 +2146,9 @@ app.post('/api/payments/verify', paymentRateLimiter, requireAuth, requireRole('s
             payment.paymentId = razorpay_payment_id;
             payment.signature = razorpay_signature;
         } else {
+            if (!ALLOW_DEMO_PAYMENTS) {
+                return res.status(400).json({ message: 'Demo payment verification is disabled.' });
+            }
             payment.paymentId = `demo_pay_${crypto.randomBytes(10).toString('hex')}`;
             payment.signature = 'demo';
         }
@@ -2079,7 +2181,7 @@ app.post('/api/payments/wallet', paymentRateLimiter, requireAuth, requireRole('s
             { $inc: { walletBalance: -payment.amount } },
             { returnDocument: 'after' }
         ).lean();
-        if (!user) return res.status(409).json({ message: 'Your wallet balance is too low to pay this month’s fee.' });
+        if (!user) return res.status(409).json({ message: 'Your wallet balance is too low to pay this monthΓÇÖs fee.' });
         debitedBalance = user.walletBalance;
         debitedAmount = payment.amount;
 
@@ -2130,8 +2232,14 @@ app.get('/api/payments/admin', requireAuth, requireRole('admin'), async (req, re
 });
 
 app.use((error, req, res, next) => {
-    console.error(error);
-    res.status(500).json({ message: 'Server error. Please try again.' });
+    if (error instanceof SyntaxError && 'body' in error) {
+        return res.status(400).json({ message: 'Request body must be valid JSON.' });
+    }
+    if (!IS_PRODUCTION) console.error(error);
+    else console.error('Request failed:', error?.code || error?.name || 'UnknownError');
+    res.status(error?.statusCode >= 400 && error?.statusCode < 600 ? error.statusCode : 500).json({
+        message: error?.statusCode ? error?.message || 'Request failed.' : 'Server error. Please try again.'
+    });
 });
 
 function formatDoc(doc) {
@@ -2150,16 +2258,66 @@ function formatComplaintDoc(doc) {
     return { ...formatDoc(item), hasAttachment: Boolean(item.hasAttachment && item.attachmentMimeType) };
 }
 
-mongoose.connect(MONGODB_URI)
+mongoose.connect(MONGODB_URI, {
+    serverSelectionTimeoutMS: IS_PRODUCTION ? 10000 : 30000,
+    maxPoolSize: IS_PRODUCTION ? 20 : 10
+})
     .then(seedDatabase)
     .then(() => {
-        app.listen(PORT, '0.0.0.0', () => {
+        const server = app.listen(PORT, '0.0.0.0', () => {
             console.log(`MessMate listening on port ${PORT}`);
             console.log('MongoDB connected.');
         });
+        server.keepAliveTimeout = 65000;
+        server.headersTimeout = 70000;
+
+        let shuttingDown = false;
+        async function shutdown(signal) {
+            if (shuttingDown) return;
+            shuttingDown = true;
+            console.log(`Received ${signal}; shutting down gracefully.`);
+            server.close(async () => {
+                await mongoose.disconnect();
+                process.exit(0);
+            });
+            setTimeout(() => process.exit(1), 10000).unref();
+        }
+        process.once('SIGTERM', () => shutdown('SIGTERM'));
+        process.once('SIGINT', () => shutdown('SIGINT'));
     })
     .catch(error => {
-        console.error('MongoDB connection failed.');
+        const details = String(error?.message || error).replace(/mongodb(?:\+srv)?:\/\/[^\s"'<>]+/gi, '[MongoDB URI redacted]');
+        console.error(`MongoDB connection failed: ${details}`);
         console.error('Check MONGODB_URI and ensure the database is reachable.');
         process.exit(1);
     });
+
+const liveClients = new Set();
+
+function publishLiveUpdate(event, req) {
+    const payload = JSON.stringify({ event, timestamp: new Date().toISOString() });
+    for (const client of liveClients) {
+        if (client.readyState === 'open') client.res.write(`event: update\ndata: ${payload}\n\n`);
+    }
+}
+
+app.get('/api/events', requireAuth, (req, res) => {
+    res.set({ 'Content-Type': 'text/event-stream', 'Cache-Control': 'no-cache, no-transform', Connection: 'keep-alive', 'X-Accel-Buffering': 'no' });
+    res.flushHeaders?.();
+    res.write('event: connected\ndata: {"status":"live"}\n\n');
+    const client = { res, readyState: 'open' };
+    liveClients.add(client);
+    const heartbeat = setInterval(() => { if (client.readyState === 'open') res.write(': heartbeat\n\n'); }, 25000);
+    const closeClient = () => {
+        if (client.readyState === 'closed') return;
+        client.readyState = 'closed';
+        clearInterval(heartbeat);
+        liveClients.delete(client);
+    };
+    req.on('close', closeClient);
+    res.on('close', closeClient);
+});
+
+app.use('/api', (req, res) => {
+    res.status(404).json({ message: 'API endpoint not found.' });
+});

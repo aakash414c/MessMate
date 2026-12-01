@@ -33,6 +33,9 @@ The extracted starter included basic Express/Mongoose login, a single current me
 - Added Helmet security headers, HTTPS-only production cookies/HSTS and proxy trust, production database/QR-secret startup checks, optional one-time admin bootstrap, `no-store` API responses, MongoDB-aware health checks, and an allowlist for public static files. Project documents, package metadata, and server source are no longer served as static files.
 - Copied the staff QR scanner library into the explicitly hosted `vendor/` folder instead of exposing `node_modules`.
 - Current `npm audit` reports zero known vulnerabilities. Isolated production-mode checks verified QR generation, bootstrap admin sign-in, absence of seeded demo admin credentials, security headers, and static-file restrictions.
+- Added startup validation for booking cutoffs and fee configuration, strong-password policy enforcement for registration and account provisioning, malformed-JSON and unknown-route responses, health uptime reporting, MongoDB connection limits, HTTP write throttling, proxy trust, referrer policy, and graceful SIGINT/SIGTERM shutdown.
+- Added `npm test` integration coverage using an isolated in-memory MongoDB database: health/readiness, demo sign-in, weak-password rejection, malformed JSON handling, unknown API routes, signed QR check-in and duplicate rejection, complaint-image delivery, and wallet fee settlement/idempotency.
+- Added `/api/ready`, Docker Compose with persistent MongoDB storage, `npm run backup`, `npm run verify-production`, and production startup scripts.
 
 ## Remaining scope and configuration
 
@@ -48,5 +51,5 @@ The extracted starter included basic Express/Mongoose login, a single current me
 - The Render Blueprint is prepared, but a private Git remote, persistent Atlas database, production secrets, and a real HTTPS deployment are still needed to publish the site and enable its phone QR. Production use still needs a deployment-specific security review; a strict Content Security Policy is deferred until inline event handlers are refactored, and the current rate limiter uses per-process memory (configure a shared store before horizontal scaling).
 - Physical handheld scanner hardware is not connected or required; the staff dashboard uses a browser camera scanner and retains manual check-in as a fallback. Camera scanning requires localhost or HTTPS and browser camera permission.
 
-Earlier local MongoDB checks covered the existing authentication, booking, menu, complaint, announcement, attendance, inventory, waste, duties and report flows. QR check-in was exercised on an isolated in-memory database; live Razorpay payments, live Web Push, actual cloud hosting, and physical-device camera scanning remain unverified.
+Earlier local MongoDB checks covered the existing authentication, booking, menu, complaint, announcement, attendance, inventory, waste, duties and report flows. The automated suite now also exercises signed QR validation and duplicate check-in, complaint-image delivery, and demo wallet fee settlement. Live Razorpay payments, live Web Push, actual cloud hosting, and physical-device camera scanning remain unverified.
 

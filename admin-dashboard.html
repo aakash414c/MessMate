@@ -110,7 +110,7 @@
                 <p>Create accounts for students and operations staff. Initial passwords are hashed before storage.</p>
                 <form class="account-create-form" onsubmit="createAccount(event)">
                     <input id="newUserId" type="text" minlength="3" maxlength="32" pattern="[A-Za-z0-9_-]+" placeholder="User ID" required>
-                    <input id="newUserPassword" type="password" minlength="12" maxlength="200" autocomplete="new-password" placeholder="Initial password (12+ characters)" required>
+                    <input id="newUserPassword" type="password" minlength="12" maxlength="200" autocomplete="new-password" placeholder="Strong initial password" required>
                     <select id="newUserRole" required><option value="student">Student</option><option value="staff">Mess Staff</option><option value="manager">Mess Manager</option><option value="admin">Administrator</option></select>
                     <button class="refresh-btn" type="submit">Create account</button>
                 </form>
@@ -240,5 +240,6 @@
     <script src="js/push-notifications.js"></script>
     <script src="js/motion.js"></script>
     <script src="js/pwa.js"></script>
+    <script src="js/live-updates.js"></script>
 </body>
 </html>

@@ -332,11 +332,18 @@ async function receivePurchaseOrder(id) {
     } catch (error) { alert(error.message); }
 }
 
+let liveRefreshTimer = null;
+window.addEventListener('messmate:update', () => {
+    if (liveRefreshTimer) clearTimeout(liveRefreshTimer);
+    liveRefreshTimer = setTimeout(() => refreshManagerData(), 250);
+});
+
 function capitalize(value) { return value[0].toUpperCase() + value.slice(1); }
 function escapeHtml(value) { return String(value).replace(/[&<>"']/g, char => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#039;' }[char])); }
 function clearAuth() { localStorage.removeItem('userInfo'); sessionStorage.removeItem('userInfo'); }
 function managerCurrency(amount) { return `Rs. ${Number(amount).toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`; }
 async function logout() {
+    window.MessMateLive?.disconnect();
     try { await api('/api/auth/logout', { method: 'POST' }); } catch { }
     clearAuth();
     window.location.replace('index.html');

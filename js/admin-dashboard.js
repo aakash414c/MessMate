@@ -442,6 +442,7 @@ function formatDateTime(timestamp) {
 }
 
 async function logout() {
+    window.MessMateLive?.disconnect();
     try {
         await api('/api/auth/logout', { method: 'POST' });
     } catch {
@@ -473,3 +474,9 @@ function escapeHtml(value) {
         "'": '&#039;'
     }[char]));
 }
+
+let liveRefreshTimer = null;
+window.addEventListener('messmate:update', () => {
+    if (liveRefreshTimer) clearTimeout(liveRefreshTimer);
+    liveRefreshTimer = setTimeout(() => refreshData(), 250);
+});
