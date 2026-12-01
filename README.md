@@ -50,7 +50,7 @@ npm run generate-vapid-keys
 npm start
 ```
 
-The VAPID command writes a stable push-notification key pair to `.env` without displaying the private key. Restart the server after changing environment values. In your browser's site settings, allow notifications for MessMate before enabling alerts.
+The VAPID command writes a stable push-notification key pair to `.env` without displaying the private key. Restart the server after changing environment values. If notifications were previously blocked, open the site settings beside the browser address bar, set Notifications to Allow, then return to the dashboard and click **Enable alerts**; browsers do not let websites override a blocked permission.
 
 Then open:
 

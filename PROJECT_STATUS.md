@@ -42,7 +42,7 @@ The extracted starter included basic Express/Mongoose login, a single current me
 ## Remaining scope and configuration
 
 - **Wallet:** students can use administrator-entered demo credits to settle a fee in the MessMate ledger. There are no real stored-value funds, student self-service top-ups, transfers, or refunds.
-- **Browser push:** the feature is implemented; `npm run generate-vapid-keys` creates a stable local pair in ignored `.env`, and the Render Blueprint exposes the matching production variables. HTTPS or localhost and each user's explicit browser opt-in are required. Delivery still needs end-to-end verification; users who previously blocked notifications must allow them in browser site settings.
+- **Browser push:** the feature is implemented; `npm run generate-vapid-keys` creates a stable local pair in ignored `.env`, and the Render Blueprint exposes the matching production variables. HTTPS or localhost and each user's explicit browser opt-in are required. The dashboard now leaves the alerts button actionable when permission is blocked, shows site-settings guidance, and refreshes the permission state when the user returns to the page. Push delivery still needs end-to-end verification.
 - **Bulk management:** bulk updates cover visible duties and complaint records; other record types do not have bulk mutation controls.
 - **Sustainability:** CO₂e trends use manually supplied factors and sources. The application does not choose factors or calculate avoided emissions.
 - **Purchase expenses:** new purchase orders require unit prices; legacy orders created before this field was added remain blank in the expense export.

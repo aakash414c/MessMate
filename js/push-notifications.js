@@ -6,6 +6,8 @@
     let registration;
     let pushConfig;
     let subscription;
+    let ready = false;
+    let busy = false;
 
     async function request(url, options = {}) {
         const response = await fetch(url, {
@@ -19,12 +21,28 @@
     }
 
     function updateButton() {
-        button.disabled = Notification.permission === 'denied' && !subscription;
-        button.textContent = subscription ? 'Disable alerts' : 'Enable alerts';
+        button.disabled = !ready || busy;
+        button.textContent = subscription
+            ? Notification.permission === 'granted' ? 'Disable alerts' : 'Remove saved alert subscription'
+            : Notification.permission === 'denied' ? 'How to unblock alerts' : 'Enable alerts';
+        button.title = Notification.permission === 'denied'
+            ? 'Allow notifications in this site’s browser settings, then return here.'
+            : '';
+    }
+
+    function refreshPermissionStatus() {
+        if (!ready) return;
+        updateButton();
+        status.textContent = Notification.permission === 'denied'
+            ? 'Alerts are blocked by your browser. Open the site settings beside the address bar, set Notifications to Allow, then return and click this button.'
+            : subscription
+                ? 'Browser alerts are enabled on this device.'
+                : 'Get new mess announcements as browser alerts.';
     }
 
     button.addEventListener('click', async () => {
-        button.disabled = true;
+        busy = true;
+        updateButton();
         try {
             if (subscription) {
                 await request('/api/push/subscriptions', {
@@ -36,7 +54,7 @@
                 status.textContent = 'Browser alerts are disabled on this device.';
             } else {
                 if (Notification.permission === 'denied') {
-                    throw new Error('Notifications are blocked for this site. Change its notification permission to Allow in your browser settings, then reload this page.');
+                    throw new Error('Alerts are blocked by your browser. Open the site settings beside the address bar, set Notifications to Allow, then return and click this button.');
                 }
                 const permission = await Notification.requestPermission();
                 if (permission !== 'granted') throw new Error('Notification permission was not granted.');
@@ -53,8 +71,8 @@
             }
         } catch (error) {
             status.textContent = error.message;
-            if (subscription && !registration?.pushManager) subscription = null;
         } finally {
+            busy = false;
             updateButton();
         }
     });
@@ -78,13 +96,12 @@
             }
             registration = await navigator.serviceWorker.register('/service-worker.js');
             subscription = await registration.pushManager.getSubscription();
-            if (subscription && Notification.permission !== 'granted') subscription = null;
-            updateButton();
-            status.textContent = subscription
-                ? 'Browser alerts are enabled on this device.'
-                : Notification.permission === 'denied'
-                    ? 'Notifications are blocked for this site. Change its notification permission to Allow in your browser settings, then reload.'
-                    : 'Get new mess announcements as browser alerts.';
+            ready = true;
+            refreshPermissionStatus();
+            window.addEventListener('focus', refreshPermissionStatus);
+            document.addEventListener('visibilitychange', () => {
+                if (document.visibilityState === 'visible') refreshPermissionStatus();
+            });
         } catch (error) {
             status.textContent = error.message;
         }
