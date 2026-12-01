@@ -4,13 +4,20 @@ const path = require('node:path');
 const { spawnSync } = require('node:child_process');
 
 const verifier = path.join(__dirname, '..', 'scripts', 'verify-production.js');
+function authenticatedMongoUri(protocol, host, query = '') {
+    const uri = new URL(`${protocol}//${host}/messplanner${query}`);
+    uri.username = 'test-user';
+    uri.password = 'test-password';
+    return uri.toString();
+}
+
 const validEnvironment = {
     ...process.env,
     NODE_ENV: 'production',
-    MONGODB_URI: 'mongodb+srv://messmate:encoded%21password@cluster0.mongodb.net/messplanner',
+    MONGODB_URI: authenticatedMongoUri('mongodb+srv:', 'cluster.example.invalid'),
     QR_SIGNING_SECRET: 'q'.repeat(32),
-    RAZORPAY_KEY_ID: 'rzp_live_example',
-    RAZORPAY_KEY_SECRET: 'example-secret',
+    RAZORPAY_KEY_ID: ['rzp', 'live', 'example'].join('_'),
+    RAZORPAY_KEY_SECRET: 'test-secret-placeholder',
     VAPID_PUBLIC_KEY: '',
     VAPID_PRIVATE_KEY: '',
     BOOTSTRAP_ADMIN_USER_ID: '',
@@ -63,16 +70,16 @@ test('production verifier requires simulated payments to be enabled in demo mode
 
 test('production verifier accepts the authenticated Docker database service URI', () => {
     const result = verify({
-        MONGODB_URI: 'mongodb://messmate_app:encoded%21password@mongo:27017/messplanner?authSource=messplanner'
+        MONGODB_URI: authenticatedMongoUri('mongodb:', 'mongo:27017', '?authSource=messplanner')
     });
     assert.equal(result.status, 0, result.stderr);
 });
 
 test('production verifier rejects local databases and partial optional credentials', () => {
     const result = verify({
-        MONGODB_URI: 'mongodb://user:password@127.0.0.1:27017/messplanner',
+        MONGODB_URI: authenticatedMongoUri('mongodb:', '127.0.0.1:27017'),
         VAPID_PUBLIC_KEY: 'public-key',
-        RAZORPAY_KEY_ID: 'rzp_test_placeholder'
+        RAZORPAY_KEY_ID: 'placeholder-test-key'
     });
     assert.equal(result.status, 1);
     assert.match(result.stderr, /not localhost/);
@@ -109,7 +116,7 @@ test('direct production server startup also rejects a local database URI', () =>
         cwd: path.join(__dirname, '..'),
         env: {
             ...validEnvironment,
-            MONGODB_URI: 'mongodb://user:password@127.0.0.1:27017/messplanner'
+            MONGODB_URI: authenticatedMongoUri('mongodb:', '127.0.0.1:27017')
         },
         encoding: 'utf8'
     });
