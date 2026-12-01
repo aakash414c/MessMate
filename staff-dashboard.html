@@ -60,7 +60,7 @@
 
             <section class="card">
                 <h3>QR meal check-in</h3>
-                <p>Scan a student's short-lived pass to verify today's active booking. Camera permission is required; manual entry remains available below.</p>
+                <p>Scan a student's date-bound pass on the booked date to verify an active booking. Camera permission is required; manual entry remains available below.</p>
                 <div class="qr-scanner-panel"><div id="qrReader" class="qr-reader" aria-label="Camera QR scanner"></div><div class="qr-scanner-actions"><button class="update-btn" type="button" onclick="startQrScanner()">Start camera scanner</button><button class="refresh-btn" type="button" onclick="stopQrScanner()">Stop camera</button></div><p id="qrScanMessage" role="status" aria-live="polite">Camera is stopped.</p></div>
                 <h4>Manual fallback</h4>
                 <form id="checkInForm" onsubmit="recordCheckIn(event)">

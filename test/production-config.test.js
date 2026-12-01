@@ -24,6 +24,7 @@ const validEnvironment = {
     BOOTSTRAP_ADMIN_PASSWORD: '',
     ALLOW_DEMO_PAYMENTS: 'false',
     MESSMATE_DEMO_MODE: 'false',
+    ALLOW_LATE_BOOKINGS: 'false',
     MESSMATE_PUBLIC_URL: ''
 };
 
@@ -45,7 +46,8 @@ test('production verifier accepts an isolated simulated-payment demo deployment'
         RAZORPAY_KEY_ID: '',
         RAZORPAY_KEY_SECRET: '',
         ALLOW_DEMO_PAYMENTS: 'true',
-        MESSMATE_DEMO_MODE: 'true'
+        MESSMATE_DEMO_MODE: 'true',
+        ALLOW_LATE_BOOKINGS: 'true'
     });
     assert.equal(result.status, 0, result.stderr);
 });
@@ -57,6 +59,12 @@ test('production verifier rejects Razorpay credentials in simulated demo mode', 
     });
     assert.equal(result.status, 1);
     assert.match(result.stderr, /must not be configured in simulated demo mode/);
+});
+
+test('production verifier rejects late bookings on the live-payment service', () => {
+    const result = verify({ ALLOW_LATE_BOOKINGS: 'true' });
+    assert.equal(result.status, 1);
+    assert.match(result.stderr, /permitted only in simulated demo mode/);
 });
 
 test('production verifier requires simulated payments to be enabled in demo mode', () => {

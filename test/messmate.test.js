@@ -67,6 +67,7 @@ test.before(async () => {
             RAZORPAY_KEY_ID: '',
             RAZORPAY_KEY_SECRET: '',
             ALLOW_DEMO_PAYMENTS: 'true',
+            ALLOW_LATE_BOOKINGS: 'true',
             VAPID_PUBLIC_KEY: '',
             VAPID_PRIVATE_KEY: ''
         },
@@ -89,6 +90,12 @@ test('health reports a ready database', async () => {
     const ready = await fetch(`${BASE_URL}/api/ready`);
     assert.equal(ready.status, 200);
     assert.equal((await ready.json()).ready, true);
+});
+
+test('project ZIP is not exposed as a product download', async () => {
+    const response = await fetch(`${BASE_URL}/download/project.zip`);
+    assert.equal(response.status, 404);
+    assert.equal(response.headers.get('content-disposition'), null);
 });
 
 test('seeded student credentials authenticate', async () => {
@@ -174,26 +181,68 @@ test('demo checkout settles a fee without claiming a real payment', async () => 
     assert.equal(checkoutBody.gateway, 'demo');
     assert.equal(checkoutBody.order.amount, 250000);
 
+    const invalidDemoMethod = await fetch(`${BASE_URL}/api/payments/verify`, {
+        method: 'POST',
+        headers: { cookie, 'content-type': 'application/json' },
+        body: JSON.stringify({ paymentRecordId: checkoutBody.bill.id, demoMethod: 'razorpay' })
+    });
+    assert.equal(invalidDemoMethod.status, 400);
+
     const verify = await fetch(`${BASE_URL}/api/payments/verify`, {
         method: 'POST',
         headers: { cookie, 'content-type': 'application/json' },
-        body: JSON.stringify({ paymentRecordId: checkoutBody.bill.id })
+        body: JSON.stringify({ paymentRecordId: checkoutBody.bill.id, demoMethod: 'upi' })
     });
     assert.equal(verify.status, 200);
     const bill = (await verify.json()).bill;
     assert.equal(bill.status, 'paid');
     assert.equal(bill.provider, 'demo');
+    assert.equal(bill.demoMethod, 'upi');
+
+    const repeatCheckout = await fetch(`${BASE_URL}/api/payments/checkout`, {
+        method: 'POST',
+        headers: { cookie, 'content-type': 'application/json' },
+        body: JSON.stringify({ repeatDemoPayment: true })
+    });
+    assert.equal(repeatCheckout.status, 200);
+    const repeatBody = await repeatCheckout.json();
+    assert.equal(repeatBody.gateway, 'demo');
+    assert.equal(repeatBody.alreadyPaid, undefined);
+    assert.equal(repeatBody.bill.status, 'created');
+    assert.equal(repeatBody.bill.id, checkoutBody.bill.id);
+    assert.notEqual(repeatBody.order.id, checkoutBody.order.id);
+    assert.equal(repeatBody.bill.paymentId, undefined);
+    assert.equal(repeatBody.bill.demoMethod, undefined);
+
+    const repeatVerify = await fetch(`${BASE_URL}/api/payments/verify`, {
+        method: 'POST',
+        headers: { cookie, 'content-type': 'application/json' },
+        body: JSON.stringify({ paymentRecordId: repeatBody.bill.id, demoMethod: 'card' })
+    });
+    assert.equal(repeatVerify.status, 200);
+    const repeatBill = (await repeatVerify.json()).bill;
+    assert.equal(repeatBill.status, 'paid');
+    assert.equal(repeatBill.demoMethod, 'card');
+
+    const alreadyPaid = await fetch(`${BASE_URL}/api/payments/checkout`, {
+        method: 'POST',
+        headers: { cookie, 'content-type': 'application/json' },
+        body: '{}'
+    });
+    assert.equal(alreadyPaid.status, 200);
+    assert.equal((await alreadyPaid.json()).alreadyPaid, true);
 });
 
-test('booking cutoff applies to today but not future dates', async () => {
+test('demo mode permits late same-day bookings and still enforces the date window', async () => {
     const studentCookie = await login('240010130009', 'student');
     const date = campusDate();
-    const deniedToday = await fetch(`${BASE_URL}/api/bookings/me`, {
+    const lateToday = await fetch(`${BASE_URL}/api/bookings/me`, {
         method: 'PUT',
         headers: { cookie: studentCookie, 'content-type': 'application/json' },
         body: JSON.stringify({ date, meal: 'lunch', booked: true })
     });
-    assert.equal(deniedToday.status, 400);
+    assert.equal(lateToday.status, 200);
+    assert.equal((await lateToday.json()).lateBookingsAllowed, true);
 
     const futureDate = new Date(`${date}T00:00:00.000Z`);
     futureDate.setUTCDate(futureDate.getUTCDate() + 1);
@@ -242,7 +291,42 @@ test('signed QR passes require an active booking and reject duplicate check-ins'
     assert.equal(pass.status, 200);
     const passBody = await pass.json();
     assert.match(passBody.qrDataUrl, /^data:image\/png;base64,/);
-    assert.equal(passBody.expiresInSeconds, 90);
+    assert.equal(passBody.date, date);
+    assert.ok(passBody.expiresAt > Date.now());
+    assert.ok(passBody.expiresInSeconds > 0);
+
+    const futureDate = new Date(`${date}T00:00:00.000Z`);
+    futureDate.setUTCDate(futureDate.getUTCDate() + 1);
+    const tomorrow = futureDate.toISOString().slice(0, 10);
+    const futureBooking = await fetch(`${BASE_URL}/api/bookings/me`, {
+        method: 'PUT',
+        headers: { cookie: studentCookie, 'content-type': 'application/json' },
+        body: JSON.stringify({ date: tomorrow, meal: 'lunch', booked: true })
+    });
+    assert.equal(futureBooking.status, 200);
+    const futurePass = await fetch(`${BASE_URL}/api/check-ins/qr-pass`, {
+        method: 'POST',
+        headers: { cookie: studentCookie, 'content-type': 'application/json' },
+        body: JSON.stringify({ date: tomorrow, meal: 'lunch' })
+    });
+    assert.equal(futurePass.status, 200);
+    const futurePassBody = await futurePass.json();
+    assert.equal(futurePassBody.date, tomorrow);
+    assert.ok(futurePassBody.expiresAt > Date.now() + 60_000);
+    const earlyScan = await fetch(`${BASE_URL}/api/check-ins/scan`, {
+        method: 'POST',
+        headers: { cookie: staffCookie, 'content-type': 'application/json' },
+        body: JSON.stringify({
+            qrText: signedQrText({
+                userId: '240010130009',
+                date: tomorrow,
+                meal: 'lunch',
+                exp: futurePassBody.expiresAt,
+                nonce: 'future-booking'
+            })
+        })
+    });
+    assert.equal(earlyScan.status, 400);
 
     const qrText = signedQrText({
         userId: '240010130009',

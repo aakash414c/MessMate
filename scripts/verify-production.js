@@ -14,6 +14,12 @@ function validateProductionEnvironment(environment = process.env) {
     if (environment.MESSMATE_DEMO_MODE && !['true', 'false'].includes(environment.MESSMATE_DEMO_MODE)) {
         errors.push('MESSMATE_DEMO_MODE must be true or false.');
     }
+    if (environment.ALLOW_LATE_BOOKINGS && !['true', 'false'].includes(environment.ALLOW_LATE_BOOKINGS)) {
+        errors.push('ALLOW_LATE_BOOKINGS must be true or false.');
+    }
+    if (environment.ALLOW_LATE_BOOKINGS === 'true' && !demoMode) {
+        errors.push('ALLOW_LATE_BOOKINGS=true is permitted only in simulated demo mode.');
+    }
 
     if (demoMode) {
         if (environment.ALLOW_DEMO_PAYMENTS !== 'true') {

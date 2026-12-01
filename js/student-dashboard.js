@@ -3,9 +3,11 @@ let currentRating = 0;
 let currentUser = null;
 let currentPaymentBill = null;
 let currentPaymentGateway = 'unavailable';
+let pendingDemoCheckout = null;
 let walletCurrentBalance = 0;
 let campusTimeZone = 'Asia/Kolkata';
 let bookingCutoffs = { breakfast: '07:30', lunch: '10:30', snacks: '15:00', dinner: '17:30' };
+let lateBookingsAllowed = false;
 let currentQrMeal = '';
 let qrExpiryTimer = null;
 let qrEligibleMeals = new Set();
@@ -93,8 +95,9 @@ async function loadMenu(date = document.getElementById('bookingDate')?.value) {
         menuData = data.menu;
         bookingCutoffs = data.cutoffs || bookingCutoffs;
         campusTimeZone = data.timeZone || campusTimeZone;
+        lateBookingsAllowed = data.lateBookingsAllowed === true;
         const timezoneNote = document.getElementById('bookingTimezoneNote');
-        if (timezoneNote) timezoneNote.textContent = `Reserve or cancel meals before that meal’s cutoff. You can book up to 14 days ahead. Cutoffs use ${campusTimeZone}.`;
+        if (timezoneNote) timezoneNote.textContent = `${lateBookingsAllowed ? 'Late same-day bookings are enabled in demo mode. ' : 'Reserve or cancel meals before that meal’s cutoff. '}You can book up to 14 days ahead. Cutoffs use ${campusTimeZone}.`;
         updateCutoffLabels();
     } catch (error) {
         alert(error.message);
@@ -123,15 +126,16 @@ function checkTimeLimits() {
         const section = [...document.querySelectorAll('.meal-section')].find(item => item.querySelector('h4')?.textContent.toLowerCase() === meal);
         if (!section) continue;
         const expired = isToday && currentTime >= cutoffMinutes(bookingCutoffs[meal]);
+        const blocked = expired && !lateBookingsAllowed;
         section.querySelectorAll('.attendance-btn').forEach(button => {
-            button.disabled = expired;
-            button.style.opacity = expired ? '0.5' : '';
-            button.style.cursor = expired ? 'not-allowed' : '';
+            button.disabled = blocked;
+            button.style.opacity = blocked ? '0.5' : '';
+            button.style.cursor = blocked ? 'not-allowed' : '';
         });
         const timeElement = document.getElementById(`${meal}Time`);
         if (timeElement) {
-            timeElement.textContent = expired ? 'Booking cutoff passed' : `Booking cutoff · ${bookingCutoffs[meal] || '--:--'}`;
-            timeElement.style.color = expired ? 'var(--danger-color)' : '';
+            timeElement.textContent = blocked ? 'Booking cutoff passed' : expired ? 'Cutoff passed · late demo booking enabled' : `Booking cutoff · ${bookingCutoffs[meal] || '--:--'}`;
+            timeElement.style.color = blocked ? 'var(--danger-color)' : '';
         }
     }
 }
@@ -168,35 +172,34 @@ async function showQrPass(meal) {
     const image = document.getElementById('qrPassImage');
     const countdown = document.getElementById('qrPassCountdown');
     document.getElementById('qrPassTitle').textContent = `${capitalize(meal)} entry pass`;
-    document.getElementById('qrPassDetails').textContent = `${campusDateKey(new Date())} · ${capitalize(meal)} · valid for today's booking`;
+    const selectedDate = document.getElementById('bookingDate').value;
+    document.getElementById('qrPassDetails').textContent = `${selectedDate} · ${capitalize(meal)} · valid only on the booking date`;
     image.removeAttribute('src');
     countdown.textContent = 'Preparing a secure pass…';
     modal.style.display = 'flex';
     modal.setAttribute('aria-hidden', 'false');
-    if (qrExpiryTimer) clearInterval(qrExpiryTimer);
-    const today = campusDateKey(new Date());
-    const selectedDate = document.getElementById('bookingDate').value;
-    if (selectedDate !== today) {
-        countdown.textContent = 'QR passes are only available for a meal booked for today.';
-        return;
-    }
+    if (qrExpiryTimer) clearTimeout(qrExpiryTimer);
     if (!qrEligibleMeals.has(meal)) {
-        countdown.textContent = 'Reserve and save this meal for today before requesting a QR pass.';
+        countdown.textContent = 'Reserve and save this meal before requesting a QR pass.';
         return;
     }
     try {
         const data = await api('/api/check-ins/qr-pass', {
             method: 'POST',
-            body: JSON.stringify({ date: campusDateKey(new Date()), meal })
+            body: JSON.stringify({ date: selectedDate, meal })
         });
         image.src = data.qrDataUrl;
-        const updateCountdown = () => {
-            const seconds = Math.max(0, Math.ceil((data.expiresAt - Date.now()) / 1000));
-            countdown.textContent = seconds ? `Pass expires in ${seconds} seconds` : 'Pass expired. Refresh to get a new code.';
-            if (!seconds && qrExpiryTimer) { clearInterval(qrExpiryTimer); qrExpiryTimer = null; }
-        };
-        updateCountdown();
-        qrExpiryTimer = setInterval(updateCountdown, 1000);
+        const expiration = new Intl.DateTimeFormat('en-US', {
+            timeZone: campusTimeZone,
+            dateStyle: 'medium',
+            timeStyle: 'short'
+        }).format(new Date(data.expiresAt));
+        countdown.textContent = `Staff can scan this pass only on ${selectedDate}. It expires ${expiration} (${campusTimeZone}).`;
+        qrExpiryTimer = setTimeout(() => {
+            image.removeAttribute('src');
+            countdown.textContent = 'Pass expired. Refresh to get a new code.';
+            qrExpiryTimer = null;
+        }, Math.max(0, data.expiresAt - Date.now()));
     } catch (error) {
         countdown.textContent = error.message;
     }
@@ -262,7 +265,13 @@ function closeModal(modalId) {
     const modal = document.getElementById(modalId);
     modal.style.display = 'none';
     modal.setAttribute('aria-hidden', 'true');
-    if (modalId === 'qrPassModal' && qrExpiryTimer) { clearInterval(qrExpiryTimer); qrExpiryTimer = null; }
+    if (modalId === 'qrPassModal' && qrExpiryTimer) { clearTimeout(qrExpiryTimer); qrExpiryTimer = null; }
+    if (modalId === 'demoPaymentModal') {
+        pendingDemoCheckout = null;
+        document.querySelector('#demoPaymentModal form')?.reset();
+        document.getElementById('demoPaymentError').textContent = '';
+        setDemoPaymentMethod();
+    }
 }
 
 window.onclick = function(event) {
@@ -413,32 +422,33 @@ function initializeBookingDate() {
 
 async function loadBookings() {
     try {
-        const { bookings, cutoffs, timeZone } = await api('/api/bookings/me');
+        const { bookings, cutoffs, timeZone, lateBookingsAllowed: canBookLate } = await api('/api/bookings/me');
         campusTimeZone = timeZone || campusTimeZone;
+        lateBookingsAllowed = canBookLate === true;
         const date = document.getElementById('bookingDate').value;
         const saved = Object.fromEntries(bookings.filter(row => row.date === date).map(row => [row.meal, row.status]));
         savedMealStatuses = saved;
         const now = new Date();
         const isToday = date === campusDateKey(now);
-        qrEligibleMeals = new Set(isToday
-            ? Object.entries(saved).filter(([, status]) => status === 'booked').map(([meal]) => meal)
-            : []);
+        qrEligibleMeals = new Set(Object.entries(saved).filter(([, status]) => status === 'booked').map(([meal]) => meal));
         updateQrPassButtons(date, saved);
         const status = document.getElementById('bookingStatus');
         if (isToday && Object.values(cutoffs).every(cutoff => campusMinutesSinceMidnight(now) >= cutoffMinutes(cutoff))) {
-            status.textContent = 'Today’s meal cutoffs have passed. Select a future date above to reserve; QR passes are only for today’s saved bookings.';
+            status.textContent = lateBookingsAllowed
+                ? 'Today’s cutoffs have passed, but late demo bookings remain open. QR passes can be scanned only on the booked date.'
+                : 'Today’s meal cutoffs have passed. Select a future date above to reserve; QR passes can be scanned only on the booked date.';
         } else if (!isToday) {
-            status.textContent = 'Select Reserve for each meal, then Save meal bookings. QR passes are available only on the booked date.';
+            status.textContent = 'Select Reserve for each meal, then Save meal bookings. QR passes are valid only on the booked date.';
         }
         for (const meal of ['breakfast', 'lunch', 'snacks', 'dinner']) {
             attendanceData[meal] = saved[meal] === 'booked' ? 'yes' : 'no';
             selectAttendance(meal, attendanceData[meal]);
             const cutoffText = document.getElementById(`${meal}Time`);
-            cutoffText.textContent = `Cutoff ${cutoffs[meal]} · ${saved[meal] === 'booked' ? 'Booked' : 'Not booked'}`;
             const cutoffPassed = date === campusDateKey(now) && campusMinutesSinceMidnight(now) >= cutoffMinutes(cutoffs[meal]);
+            cutoffText.textContent = `Cutoff ${cutoffs[meal]} · ${saved[meal] === 'booked' ? 'Booked' : 'Not booked'}${cutoffPassed && lateBookingsAllowed ? ' · Late demo booking open' : ''}`;
             document.querySelectorAll('.meal-section').forEach(section => {
                 if (section.querySelector('h4')?.textContent.toLowerCase() === meal) {
-                    section.querySelectorAll('.attendance-btn').forEach(button => { button.disabled = cutoffPassed; });
+                    section.querySelectorAll('.attendance-btn').forEach(button => { button.disabled = cutoffPassed && !lateBookingsAllowed; });
                 }
             });
         }
@@ -457,16 +467,14 @@ function updateQrPassButtons(date, saved) {
 
         const isToday = date === today;
         const isBooked = saved[meal] === 'booked';
-        const eligible = isToday && isBooked;
+        const eligible = isBooked;
         const [cutoffHour, cutoffMinute] = String(bookingCutoffs[meal] || '00:00').split(':').map(Number);
         const cutoffPassed = isToday && campusMinutesSinceMidnight(now) >= cutoffHour * 60 + cutoffMinute;
         button.disabled = !eligible;
-        button.textContent = eligible ? 'QR pass' : !isToday ? 'Today only' : cutoffPassed ? 'No booking' : 'Save booking first';
+        button.textContent = eligible ? 'QR pass' : cutoffPassed && !lateBookingsAllowed ? 'No booking' : 'Save booking first';
         button.title = eligible
-            ? `Generate a QR pass for today's ${meal} booking.`
-            : !isToday
-                ? 'QR passes are only available for bookings on today’s date.'
-                : cutoffPassed
+            ? `Generate a QR pass for the ${date} ${meal} booking. Staff can scan it only on that date.`
+            : cutoffPassed && !lateBookingsAllowed
                     ? `No ${meal} booking was saved before the ${bookingCutoffs[meal]} cutoff.`
                     : `Select Reserve for ${meal}, then save your meal bookings to generate a QR pass.`;
         button.setAttribute('aria-label', button.title);
@@ -543,12 +551,13 @@ function renderPaymentBill(bill) {
     statusElement.textContent = status.toUpperCase();
     statusElement.className = `payment-status ${status}`;
     const unavailable = currentPaymentGateway === 'unavailable';
-    payButton.disabled = status === 'paid' || unavailable;
-    payButton.textContent = status === 'paid' ? 'Paid' : unavailable ? 'Payment unavailable' : 'Pay Now';
+    const canRepeatDemo = status === 'paid' && bill.provider === 'demo' && currentPaymentGateway === 'demo';
+    payButton.disabled = (status === 'paid' && !canRepeatDemo) || unavailable;
+    payButton.textContent = canRepeatDemo ? 'Repeat demo payment' : status === 'paid' ? 'Paid' : unavailable ? 'Payment unavailable' : 'Pay Now';
     document.getElementById('paymentModeNote').textContent = unavailable
         ? 'Payment setup required · online checkout is unavailable.'
         : bill.provider === 'demo'
-            ? 'Demo payment mode · no money is transferred.'
+            ? 'Simulated UPI/card checkout · use sample values only; no payment credentials are stored and no money is transferred.'
             : bill.provider === 'wallet'
                 ? 'Paid from the MessMate ledger.'
                 : 'Online payment via Razorpay.';
@@ -590,7 +599,7 @@ function renderPaymentHistory(history) {
         <div class="payment-history-item">
             <div>
                 <strong>${escapeHtml(payment.label)}</strong>
-                <span>${escapeHtml(payment.provider)} · ${escapeHtml(payment.status)}${payment.paidAt ? ` · ${escapeHtml(new Date(payment.paidAt).toLocaleDateString())}` : ''}</span>
+                <span>${escapeHtml(payment.provider)}${payment.demoMethod ? ` (${escapeHtml(payment.demoMethod.toUpperCase())})` : ''} · ${escapeHtml(payment.status)}${payment.paidAt ? ` · ${escapeHtml(new Date(payment.paidAt).toLocaleDateString())}` : ''}</span>
                 ${payment.status === 'paid' && payment.id ? `<a class="payment-receipt-link" href="/api/payments/${encodeURIComponent(payment.id)}/receipt" target="_blank" rel="noopener">View / print receipt</a>` : ''}
             </div>
             <strong>${formatCurrency(payment.amount)}</strong>
@@ -598,13 +607,97 @@ function renderPaymentHistory(history) {
     `).join('');
 }
 
+function showDemoPayment(checkout) {
+    pendingDemoCheckout = checkout;
+    document.querySelector('#demoPaymentModal form').reset();
+    document.getElementById('demoPaymentAmount').textContent = formatCurrency(checkout.bill.amount);
+    document.getElementById('demoPaymentError').textContent = '';
+    const modal = document.getElementById('demoPaymentModal');
+    modal.style.display = 'flex';
+    modal.setAttribute('aria-hidden', 'false');
+    setDemoPaymentMethod();
+}
+
+function setDemoPaymentMethod() {
+    const method = document.querySelector('input[name="demoPaymentMethod"]:checked')?.value || 'upi';
+    const useCard = method === 'card';
+    const upiFields = document.getElementById('demoUpiFields');
+    const cardFields = document.getElementById('demoCardFields');
+    if (!upiFields || !cardFields) return;
+    upiFields.hidden = useCard;
+    cardFields.hidden = !useCard;
+    document.getElementById('demoUpiId').required = !useCard;
+    document.getElementById('demoCardNumber').required = useCard;
+    document.getElementById('demoCardExpiry').required = useCard;
+    document.getElementById('demoCardCvv').required = useCard;
+}
+
+async function submitDemoPayment(event) {
+    event.preventDefault();
+    const errorElement = document.getElementById('demoPaymentError');
+    const method = document.querySelector('input[name="demoPaymentMethod"]:checked')?.value;
+    if (!pendingDemoCheckout || !['upi', 'card'].includes(method)) {
+        errorElement.textContent = 'Start a demo checkout before submitting payment.';
+        return;
+    }
+
+    if (method === 'upi') {
+        const upiId = document.getElementById('demoUpiId').value.trim().toLowerCase();
+        if (!/^[a-z0-9._-]{1,30}@demo$/.test(upiId)) {
+            errorElement.textContent = 'Use a dummy UPI ID ending in @demo, such as student@demo.';
+            return;
+        }
+    } else {
+        const cardNumber = document.getElementById('demoCardNumber').value.replace(/\s+/g, '');
+        const expiry = document.getElementById('demoCardExpiry').value.trim();
+        const cvv = document.getElementById('demoCardCvv').value.trim();
+        const expiryMatch = /^(0[1-9]|1[0-2])\/(\d{2})$/.exec(expiry);
+        const now = new Date();
+        const expiryYear = expiryMatch ? 2000 + Number(expiryMatch[2]) : 0;
+        const expiryMonth = expiryMatch ? Number(expiryMatch[1]) : 0;
+        const expired = expiryMatch && (expiryYear < now.getFullYear() ||
+            (expiryYear === now.getFullYear() && expiryMonth < now.getMonth() + 1));
+        if (cardNumber !== '4111111111111111' || !expiryMatch || expired || !/^\d{3}$/.test(cvv)) {
+            errorElement.textContent = 'Use the displayed test card number, a future MM/YY expiry, and any 3-digit CVV.';
+            return;
+        }
+    }
+
+    const paymentRecordId = pendingDemoCheckout.bill.id;
+    const submitButton = document.getElementById('demoPaymentSubmit');
+    submitButton.disabled = true;
+    errorElement.textContent = '';
+    document.getElementById('demoUpiId').value = '';
+    document.getElementById('demoCardNumber').value = '';
+    document.getElementById('demoCardExpiry').value = '';
+    document.getElementById('demoCardCvv').value = '';
+    try {
+        const succeeded = await verifyPayment({ paymentRecordId, demoMethod: method });
+        if (succeeded) {
+            pendingDemoCheckout = null;
+            closeModal('demoPaymentModal');
+        }
+    } finally {
+        submitButton.disabled = false;
+        setDemoPaymentMethod();
+    }
+}
+
 async function payMessFee() {
     if (currentPaymentGateway === 'unavailable') {
         alert('Online payment is unavailable until Razorpay credentials are configured.');
         return;
     }
+    const repeatDemoPayment = currentPaymentBill?.status === 'paid' &&
+        currentPaymentBill.provider === 'demo' &&
+        currentPaymentGateway === 'demo';
+    if (currentPaymentBill?.status === 'paid' && !repeatDemoPayment) return;
+    if (repeatDemoPayment && !confirm('This fee is already paid. Start a new simulated demo checkout and replace the current demo receipt? No money will be transferred.')) return;
     try {
-        const checkout = await api('/api/payments/checkout', { method: 'POST' });
+        const checkout = await api('/api/payments/checkout', {
+            method: 'POST',
+            body: JSON.stringify({ repeatDemoPayment })
+        });
 
         if (checkout.alreadyPaid) {
             renderPaymentBill(checkout.bill);
@@ -641,10 +734,8 @@ async function payMessFee() {
             return;
         }
 
-        const confirmDemo = confirm('Demo payment mode is active. Mark this mess fee as paid?');
-        if (confirmDemo) {
-            await verifyPayment({ paymentRecordId: checkout.bill.id });
-        }
+        renderPaymentBill(checkout.bill);
+        showDemoPayment(checkout);
     } catch (error) {
         alert(error.message);
     }
@@ -659,8 +750,10 @@ async function verifyPayment(payload) {
         renderPaymentBill(data.bill);
         await loadPaymentSummary();
         alert('Payment completed successfully.');
+        return true;
     } catch (error) {
         alert(error.message);
+        return false;
     }
 }
 

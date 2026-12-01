@@ -19,7 +19,7 @@ We thank Chitkara University, Himachal Pradesh, and the Department of Computer S
 # Abstract
 MessMate is a web-based platform for coordinating student meal planning and the daily work of an institutional mess. It brings menus, date-bounded bookings, attendance records, feedback, complaint tracking, inventory, supplier and purchase records, waste logging, staff duties, fee records and operational reports into one role-based application. Separate dashboards serve students, staff, managers and administrators. The browser interface uses HTML, CSS and JavaScript; the server uses Node.js and Express; MongoDB with Mongoose stores application records.
 
-This report documents the problem, objectives, requirements, architecture, workflows, implementation, verification evidence and deployment considerations. The delivered prototype includes expiring, server-signed meal passes that staff can scan with a browser camera, with booking-checked manual check-in as a fallback. Administrator-recorded wallet credits can settle fees inside the demo ledger but are not stored value. Announcements support in-app read status and optional browser push; push delivery requires VAPID configuration and user opt-in. Waste estimates use staff-entered emission factors and sources. Production configuration and target-environment verification remain necessary before institutional use.
+This report documents the problem, objectives, requirements, architecture, workflows, implementation, verification evidence and deployment considerations. The delivered prototype includes date-bound, server-signed meal passes that staff can scan only on the booked date, with booking-checked manual check-in as a fallback. Its simulated UPI/card checkout accepts sample-only values and records no payment credentials or real transfer; administrator-recorded wallet credits can also settle fees inside the demo ledger but are not stored value. Announcements support in-app read status and optional browser push; push delivery requires VAPID configuration and user opt-in. Waste estimates use staff-entered emission factors and sources. Production configuration and target-environment verification remain necessary before institutional use.
 
 # Contents
 1. Introduction  
@@ -79,7 +79,7 @@ The project contribution is operational integration rather than one isolated fea
 
 # 3. Feasibility and Requirements
 ## 3.1 Feasibility
-**Operational:** Workflows follow campus roles. Students manage meal choices and records; staff update service records; managers maintain operations; administrators provision access. Staff can scan short-lived signed meal passes with a browser camera; booking-checked manual check-in remains a fallback.
+**Operational:** Workflows follow campus roles. Students manage meal choices and records; staff update service records; managers maintain operations; administrators provision access. Staff can scan signed, date-bound meal passes with a browser camera; booking-checked manual check-in remains a fallback.
 
 **Technical:** The application uses Node.js, Express, Mongoose, MongoDB and modular HTML, CSS and JavaScript. REST-style JSON endpoints separate browser interaction from server persistence and authorization. Node.js 20.19+ and a reachable MongoDB instance are required.
 
@@ -91,12 +91,12 @@ The project contribution is operational integration rather than one isolated fea
 | FR1 | Authentication | User ID and password sign-in; salted scrypt password storage; server-side sessions in HTTP-only cookies. |
 | FR2 | Role authorization | Server checks student, staff, manager and admin permissions on protected routes. |
 | FR3 | Menu control | Staff manage recurring weekday menus and date-specific overrides for breakfast, lunch, snacks and dinner. |
-| FR4 | Meal booking | Students reserve or cancel within the supported date window and before server-enforced cutoffs. |
-| FR5 | Attendance | Staff scan a signed, short-lived QR pass or use the manual fallback; the server requires a current active booking and blocks duplicates. |
+| FR4 | Meal booking | Students reserve or cancel within the supported date window and before server-enforced cutoffs; late same-day changes are an explicit demo-only option. |
+| FR5 | Attendance | Staff scan a signed, date-bound QR pass or use the manual fallback; the server requires the booking date to be today, an active booking, and no prior check-in. |
 | FR6 | Feedback | Students submit ratings and complaints with an optional image; authorized roles update complaint status. |
 | FR7 | Inventory | Managers track stock, suppliers, purchase orders and received quantities; low stock is surfaced. |
 | FR8 | Waste and sustainability | Managers record waste; CO2e requires an entered factor and source. |
-| FR9 | Financial records | Students view fee history and wallet ledger; sufficient administrator-recorded demo credits can settle a fee; Razorpay is optional. |
+| FR9 | Financial records | Students view fee history and wallet ledger; local/demo checkout can simulate UPI or card with sample-only values; sufficient administrator-recorded demo credits can settle a fee; Razorpay is optional. |
 | FR10 | Reports and search | Role-scoped search, filters and CSV exports are available for supported records. |
 | FR11 | Notices and duties | Staff or managers publish in-app notices and maintain duties; opt-in browser push is available with VAPID configuration. |
 | FR12 | Administration | Admins provision accounts, assign roles, reset passwords and review activity. |
@@ -135,7 +135,7 @@ The supplied PROJECT_STATUS.md records implementation across principal workflows
 | Feedback, complaints and notices | Implemented; complaint lifecycle, optional photo attachments, in-app read tracking and optional VAPID-backed push. |
 | Inventory, purchasing and duties | Implemented for manager workflows. |
 | Waste, forecasting, reports and search | Implemented with recorded-data limits and CSV exports. |
-| Wallet and fees | Fee history, receipts and demo-ledger fee settlement from administrator-recorded credits; no stored value. |
+| Wallet and fees | Fee history, receipts, sample-only simulated UPI/card checkout, and demo-ledger fee settlement from administrator-recorded credits; no payment credentials or stored value. |
 | Production deployment and hardware | Core app runs locally; production secrets, HTTPS, shared rate limiting, provider services and target-device camera flow remain to be configured or verified. |
 
 # 5. System Design
@@ -159,12 +159,12 @@ The browser presents static HTML and loads modular JavaScript controllers. Contr
 
 ## 5.3 Booking and attendance workflow
 1. A student selects a service date and meal slot and requests a booking or cancellation.
-2. The server checks date range, ownership and cutoff before saving the status.
-3. For today's active booking, the student displays a signed QR pass and staff scan it with the dashboard camera; staff can use the booking-checked manual fallback.
+2. The server checks the date range, ownership and cutoff before saving the status; late same-day booking is enabled only for simulated demo mode.
+3. For an active booking, the student can generate a signed QR pass for its date and staff scan it with the dashboard camera; the server rejects early scans, and staff can use the booking-checked manual fallback on the booked date.
 4. The server verifies the signature, expiry, service date and active booking, then rejects duplicate check-ins.
 5. Reports and demand summaries use bookings and, where available, observed check-in ratios.
 
-> **Attendance boundary:** A browser-camera scanner is implemented for signed, short-lived passes. Automated HTTP integration checks cover pass generation, signature validation and duplicate rejection. The browser-camera and target-device workflow still needs end-to-end verification and requires camera permission and a secure context such as localhost or HTTPS; physical handheld scanner hardware is not connected.
+> **Attendance boundary:** A browser-camera scanner is implemented for signed, date-bound passes. Automated HTTP integration checks cover pass generation, signature validation, future-date rejection and duplicate prevention. The browser-camera and target-device workflow still needs end-to-end verification and requires camera permission and a secure context such as localhost or HTTPS; physical handheld scanner hardware is not connected.
 
 ## 5.4 Data organization
 MongoDB collections managed through Mongoose hold users and sessions, menus and bookings, attendance, ratings and complaints, announcements, inventory and movements, suppliers and purchase orders, duties, waste, fee/payment records and administrative activity. References associate records with owners and permitted operators.
@@ -192,10 +192,10 @@ MongoDB collections managed through Mongoose hold users and sessions, menus and 
 Sign-in identifies the role and directs the browser to its dashboard. Student registration validates a 12-digit ID and password length; the server assigns the student role. Staff, manager and admin accounts are provisioned by an administrator.
 
 ## 6.2 Menu scheduling and bookings
-Staff maintain recurring weekday menus and date-specific overrides. A date-specific menu takes precedence; clearing it restores recurring or default content. Students view breakfast, lunch, snacks and dinner for a selected date. Booking changes are limited by date range and configurable server-side cutoffs.
+Staff maintain recurring weekday menus and date-specific overrides. A date-specific menu takes precedence; clearing it restores recurring or default content. Students view breakfast, lunch, snacks and dinner for a selected date. Booking changes are limited by date range and configurable server-side cutoffs; late same-day changes are explicitly limited to simulated demo mode.
 
 ## 6.3 Attendance
-Students can generate a server-signed QR pass for today's active booking. Staff scan it with the browser camera, which verifies its signature, 90-second expiry, service date and booking before recording attendance. Booking-checked manual entry remains available, and duplicate check-ins are blocked. Physical handheld scanner hardware is not connected.
+Students can generate a server-signed QR pass for an active booking within the 14-day window. The pass expires at the end of the booked campus date; staff scans are rejected before that date and verify its signature, service date and active booking before recording attendance. Each booking can be checked in only once. Booking-checked manual entry remains available on the booked date. Physical handheld scanner hardware is not connected.
 
 ## 6.4 Ratings and grievance handling
 Students submit meal ratings and comments and file complaints with an optional resized JPEG, PNG or WebP photo. Tickets move through Pending, In Progress and Resolved. Authorized staff, managers and admins process records; managers can bulk-resolve after confirmation. Students see their own complaint status and can retrieve their own attachment.
@@ -207,7 +207,7 @@ Managers create stock records, log movements, maintain suppliers and register pu
 Managers record measured waste weights and review trends. Optional CO2e estimates require both an entered factor and its source. The application does not choose factors or calculate avoided emissions.
 
 ## 6.7 Wallet, fees and receipts
-Administrators record student credits; students review balance and ledger history and can settle a fee from a sufficient demo balance. The atomic fee debit and payment are recorded in the MessMate ledger; no stored-value funds, self-service top-ups, transfers or refunds are provided. Optional Razorpay checkout remains dependent on valid provider credentials. Paid entries have owner-only printable receipts that disclose whether money moved.
+Administrators record student credits; students review balance and ledger history and can settle a fee from a sufficient demo balance. The local/isolated-demo checkout also simulates UPI or card using only documented sample values; the browser never sends or stores those values, and no funds move. Repeat checkout is restricted to demo payments. The atomic wallet fee debit and payment are recorded in the MessMate ledger; no stored-value funds, self-service top-ups, transfers or refunds are provided. Optional Razorpay checkout remains dependent on valid provider credentials. Paid entries have owner-only printable receipts that disclose whether money moved.
 
 ## 6.8 Notices, duties, search and reports
 Staff and managers publish in-app announcements; students can mark them read. With stable VAPID keys and explicit browser opt-in, new announcements can also be sent as browser push notifications. Managers assign duties and update completion. Role-scoped search, filtered reports and CSV exports cover supported records; primary and secondary sorting and visible bulk updates are available for operational lists.
@@ -223,7 +223,7 @@ Staff and managers publish in-app announcements; students can mark them read. Wi
 | Attendance | Signed, expiring QR passes and browser-camera scanning with booking-checked manual fallback. |
 | Reports | Authorized report endpoints, filtered CSV downloads and printable receipts. |
 | Optional notifications | Web Push using VAPID keys and per-user opt-in. |
-| Optional payments | Razorpay order/signature verification when server credentials are configured; demo wallet settlement uses the internal ledger. |
+| Optional payments | Razorpay order/signature verification when server credentials are configured; simulated UPI/card checkout uses sample inputs only, and demo wallet settlement uses the internal ledger. |
 
 ## 7.2 Application structure
 | Path | Purpose |
@@ -244,7 +244,7 @@ The project documents PORT, MONGODB_URI, DEMO_ACCOUNT_PASSWORD, meal cutoffs, mo
 ## 8.1 Verification evidence
 The supplied PROJECT_STATUS.md records earlier local MongoDB checks for authentication and logout, bookings/cutoffs, recurring and date-specific menu precedence, complaints, announcements, duplicate check-in prevention, inventory and purchase receiving, waste, duties, filtered reports/CSV, role denial and legacy password migration. Receipt authorization was checked against an isolated database. Registration was exercised with a role-escalation attempt and remained student-only.
 
-The current `npm test` suite checks readiness, authentication, password policy, malformed JSON and unknown-route behavior; cutoff enforcement for today's versus future bookings; signed QR pass generation, active-booking requirements and duplicate rejection; complaint-image delivery; wallet fee settlement; and Razorpay-free simulated checkout. These are local HTTP integration checks; they do not verify the browser camera on target devices, live Web Push, Razorpay sandbox transactions, production HTTPS, or deployment rate-limit configuration. Booking cutoffs and QR eligibility use the configured campus timezone on both client and server. Bulk update, purchase-expense export and revised forecast paths still need broader end-to-end verification.
+The current `npm test` suite checks readiness, authentication, password policy, malformed JSON and unknown-route behavior; demo-only late booking and the date window; signed QR pass generation for future bookings, early-scan rejection and duplicate prevention; complaint-image delivery; wallet fee settlement; and repeat Razorpay-free simulated checkout. These are local HTTP integration checks; they do not verify the browser camera on target devices, live Web Push, Razorpay sandbox transactions, production HTTPS, or deployment rate-limit configuration. Booking cutoffs and QR eligibility use the configured campus timezone on both client and server. Bulk update, purchase-expense export and revised forecast paths still need broader end-to-end verification.
 
 Deployment includes Docker Compose persistent MongoDB storage, backup tooling, production environment verification, `/api/health` and `/api/ready`. The npm and pnpm lockfiles are synchronized, and both dependency audits report zero known vulnerabilities.
 
@@ -254,7 +254,7 @@ Deployment includes Docker Compose persistent MongoDB storage, backup tooling, p
 | TC01 | Valid sign-in and sign-out | Authenticated session created and cleared. |
 | TC02 | Unauthorized or wrong-role access | Protected operation denied by server authorization. |
 | TC03 | Booking before cutoff | Booking saved for eligible date and slot. |
-| TC04 | Booking after cutoff | Server rejects late change. |
+| TC04 | Booking after cutoff | Live mode rejects a late change; explicitly enabled demo mode accepts it. |
 | TC05 | Duplicate check-in | Second QR or manual check-in for the same booking is rejected. |
 | TC06 | Menu override precedence | Date menu overrides weekly menu; clearing restores fallback. |
 | TC07 | Purchase receiving | Received order updates inventory and movement history. |
@@ -263,11 +263,11 @@ Deployment includes Docker Compose persistent MongoDB storage, backup tooling, p
 | TC10 | Signup role escalation | Public registration remains student. |
 | TC11 | Legacy password migration | Plaintext converted to salted hash without changing login password. |
 | TC12 | Receipt authorization | Receipt available only to owning account. |
-| TC13 | Booking cutoff and date window | A same-day booking after the campus-local meal cutoff is rejected; a valid future-date booking is accepted and dates outside the 14-day window are rejected. |
-| TC14 | Signed QR pass and check-in | Pass issuance requires an active booking, signature is validated, and a duplicate check-in is rejected. |
+| TC13 | Booking cutoff and date window | Demo mode accepts a late same-day booking; a valid future-date booking is accepted and dates outside the 14-day window are rejected. |
+| TC14 | Signed QR pass and check-in | Pass issuance requires an active booking, future-date passes are rejected before the booked date, signature is validated, and a duplicate check-in is rejected. |
 | TC15 | Complaint photo | Attachment is stored and served through the authorized image route without caching. |
 | TC16 | Wallet fee settlement | A sufficient demo credit settles the fee once; retry does not debit twice. |
-| TC17 | Demo checkout | Simulated checkout verifies when Razorpay is not configured and clearly records the payment as a demo transaction. |
+| TC17 | Demo checkout | Sample-only UPI/card choices verify when Razorpay is not configured, record only the selected demo method, and clearly identify the transaction as simulated. |
 
 ## 8.3 Interpretation
 Recorded checks support core workflow and access-control behavior in a local demonstration environment. They do not establish production performance, availability, security certification or measured waste reduction. Campus-timezone booking cutoffs, QR server validation, complaint-image delivery, wallet settlement and local simulated checkout have automated HTTP coverage; browser-camera usability, VAPID delivery, Razorpay transactions and live deployment controls need separate verification.
@@ -295,7 +295,7 @@ Recorded checks support core workflow and access-control behavior in a local dem
 | VAPID_PUBLIC_KEY / VAPID_PRIVATE_KEY / VAPID_SUBJECT | Optional browser push | `npm run generate-vapid-keys` writes a stable local pair to `.env`; in production, set the matching pair as host secrets. Keep the private key secret. |
 | MESS_MONTHLY_FEE | Classroom fee value | INR 2500 |
 | RAZORPAY_KEY_ID / SECRET | Optional provider workflow | Empty until configured with valid credentials. |
-| ALLOW_DEMO_PAYMENTS / MESSMATE_DEMO_MODE | Simulated checkout | Enabled locally or on the separate public academic-demo service; the live-payment service rejects it. Demo payments do not transfer money. |
+| ALLOW_DEMO_PAYMENTS / MESSMATE_DEMO_MODE / ALLOW_LATE_BOOKINGS | Demo checkout and late bookings | Enabled only locally or on the separate simulated academic-demo service; the live-payment service rejects simulated payments and late bookings. Demo payments use sample-only inputs and do not transfer money. |
 
 ## 9.3 Demo and upgrade notes
 Seeded accounts are for classroom use. Student IDs are format-checked, not verified against a university directory. Before upgrading an existing database, stop the app and make a backup. Follow the README upgrade procedure and keep the backup until login, bookings, menus and reports are checked.

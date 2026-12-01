@@ -479,6 +479,95 @@ textarea {
     animation: slideDown 0.3s;
 }
 
+.demo-payment-modal {
+    max-height: calc(100vh - 2rem);
+    overflow-y: auto;
+}
+
+.demo-payment-warning {
+    padding: 0.75rem;
+    border-radius: 8px;
+    background: #fff3cd;
+    color: #704f00;
+    font-weight: 600;
+}
+
+.demo-payment-amount {
+    display: flex;
+    justify-content: space-between;
+    margin: 1rem 0;
+    padding: 0.9rem;
+    border-radius: 8px;
+    background: var(--bg-light);
+}
+
+.demo-payment-amount strong {
+    color: var(--text-dark);
+}
+
+.demo-payment-methods {
+    display: flex;
+    gap: 1rem;
+    margin: 0 0 1rem;
+    padding: 0.75rem 1rem;
+    border: 1px solid #d6ddd8;
+    border-radius: 8px;
+}
+
+.demo-payment-methods legend {
+    padding: 0 0.3rem;
+    font-weight: 700;
+}
+
+.demo-payment-methods label {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.35rem;
+}
+
+.demo-payment-fields {
+    display: grid;
+    gap: 0.55rem;
+    margin-bottom: 1rem;
+}
+
+.demo-payment-fields[hidden] {
+    display: none;
+}
+
+.demo-payment-fields label {
+    display: grid;
+    gap: 0.4rem;
+    font-weight: 600;
+}
+
+.demo-payment-fields input {
+    width: 100%;
+    padding: 0.7rem;
+    border: 1px solid #cbd5ce;
+    border-radius: 7px;
+    font: inherit;
+}
+
+.demo-payment-fields small {
+    color: var(--text-light);
+}
+
+.demo-card-details {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 0.75rem;
+}
+
+.demo-payment-error {
+    min-height: 1.25rem;
+    color: #a32020;
+}
+
+.demo-payment-form > .pay-btn {
+    width: 100%;
+}
+
 @keyframes slideDown {
     from {
         transform: translateY(-50px);

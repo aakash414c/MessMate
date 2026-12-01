@@ -21,6 +21,9 @@ const MESS_MONTHLY_FEE = Number(process.env.MESS_MONTHLY_FEE || 2500);
 const RAZORPAY_KEY_ID = process.env.RAZORPAY_KEY_ID || '';
 const RAZORPAY_KEY_SECRET = process.env.RAZORPAY_KEY_SECRET || '';
 const ALLOW_DEMO_PAYMENTS = process.env.ALLOW_DEMO_PAYMENTS === 'true';
+const IS_DEMO_MODE = process.env.MESSMATE_DEMO_MODE === 'true' ||
+    (!IS_PRODUCTION && ALLOW_DEMO_PAYMENTS && !RAZORPAY_KEY_ID && !RAZORPAY_KEY_SECRET);
+const ALLOW_LATE_BOOKINGS = process.env.ALLOW_LATE_BOOKINGS === 'true' && IS_DEMO_MODE;
 const DEMO_ACCOUNT_PASSWORD = process.env.DEMO_ACCOUNT_PASSWORD || 'MessMateDemo!2026';
 const QR_SIGNING_SECRET = process.env.QR_SIGNING_SECRET || (IS_PRODUCTION ? '' : crypto.randomBytes(32).toString('hex'));
 const BOOTSTRAP_ADMIN_USER_ID = process.env.BOOTSTRAP_ADMIN_USER_ID || '';
@@ -180,6 +183,7 @@ const paymentSchema = new mongoose.Schema({
     status: { type: String, required: true, enum: ['created', 'paid', 'failed'], default: 'created' },
     provider: { type: String, required: true, enum: ['demo', 'razorpay', 'wallet'], default: 'demo' },
     orderId: { type: String, required: true },
+    demoMethod: { type: String, enum: ['upi', 'card'] },
     paymentId: String,
     signature: String,
     paidAt: Date,
@@ -627,6 +631,8 @@ function canChangeBooking(date, meal) {
     if (date < today || date > maxDate.toISOString().slice(0, 10)) return false;
     if (date > today) return true;
 
+    if (ALLOW_LATE_BOOKINGS) return true;
+
     const nowParts = new Intl.DateTimeFormat('en-US', {
         timeZone: CAMPUS_TIME_ZONE,
         hour: '2-digit',
@@ -637,6 +643,31 @@ function canChangeBooking(date, meal) {
     const nowMinutes = part('hour') * 60 + part('minute');
     const [cutoffHour, cutoffMinute] = BOOKING_CUTOFFS[meal].split(':').map(Number);
     return nowMinutes < cutoffHour * 60 + cutoffMinute;
+}
+
+function campusDateEndTimestamp(date) {
+    const nextDate = new Date(`${date}T00:00:00.000Z`);
+    nextDate.setUTCDate(nextDate.getUTCDate() + 1);
+    const [year, month, day] = nextDate.toISOString().slice(0, 10).split('-').map(Number);
+    const targetUtc = Date.UTC(year, month - 1, day);
+    const formatter = new Intl.DateTimeFormat('en-US', {
+        timeZone: CAMPUS_TIME_ZONE,
+        year: 'numeric',
+        month: '2-digit',
+        day: '2-digit',
+        hour: '2-digit',
+        minute: '2-digit',
+        second: '2-digit',
+        hourCycle: 'h23'
+    });
+    let midnight = targetUtc;
+    for (let attempt = 0; attempt < 2; attempt += 1) {
+        const parts = formatter.formatToParts(new Date(midnight));
+        const part = type => Number(parts.find(item => item.type === type).value);
+        const displayedUtc = Date.UTC(part('year'), part('month') - 1, part('day'), part('hour'), part('minute'), part('second'));
+        midnight += targetUtc - displayedUtc;
+    }
+    return midnight - 1;
 }
 
 async function requireAuth(req, res, next) {
@@ -773,6 +804,7 @@ function paymentBill(payment, userId = '') {
         currency: payment?.currency || 'INR',
         status: payment?.status || 'pending',
         provider: payment?.provider || (hasRazorpayConfig() ? 'razorpay' : ALLOW_DEMO_PAYMENTS ? 'demo' : 'unavailable'),
+        demoMethod: payment?.demoMethod,
         orderId: payment?.orderId,
         paymentId: payment?.paymentId,
         paidAt: payment?.paidAt,
@@ -946,7 +978,7 @@ app.get('/api/menu', requireAuth, async (req, res, next) => {
             menu[row.meal] = row.items;
             sources[row.meal] = 'date';
         }
-        res.json({ menu, date, scheduledMeals: scheduled.map(row => row.meal), sources, cutoffs: BOOKING_CUTOFFS, timeZone: CAMPUS_TIME_ZONE });
+        res.json({ menu, date, scheduledMeals: scheduled.map(row => row.meal), sources, cutoffs: BOOKING_CUTOFFS, timeZone: CAMPUS_TIME_ZONE, lateBookingsAllowed: ALLOW_LATE_BOOKINGS });
     } catch (error) {
         next(error);
     }
@@ -1245,7 +1277,7 @@ app.get('/api/bookings/me', requireAuth, requireRole('student'), async (req, res
         const end = new Date(`${start}T00:00:00.000Z`);
         end.setUTCDate(end.getUTCDate() + 14);
         const bookings = await Booking.find({ userId: req.user.userId, date: { $gte: start, $lte: end.toISOString().slice(0, 10) } }).sort({ date: 1 }).lean();
-        res.json({ bookings: bookings.map(formatDoc), cutoffs: BOOKING_CUTOFFS, timeZone: CAMPUS_TIME_ZONE });
+        res.json({ bookings: bookings.map(formatDoc), cutoffs: BOOKING_CUTOFFS, timeZone: CAMPUS_TIME_ZONE, lateBookingsAllowed: ALLOW_LATE_BOOKINGS });
     } catch (error) {
         next(error);
     }
@@ -1263,7 +1295,7 @@ app.put('/api/bookings/me', requireAuth, requireRole('student'), async (req, res
             { upsert: true, returnDocument: 'after', setDefaultsOnInsert: true, runValidators: true }
         );
         await AppState.updateOne({ key: 'countsLastUpdated' }, { key: 'countsLastUpdated', value: new Date().toLocaleTimeString() }, { upsert: true });
-        res.json({ booking: formatDoc(booking), cutoffs: BOOKING_CUTOFFS, timeZone: CAMPUS_TIME_ZONE });
+        res.json({ booking: formatDoc(booking), cutoffs: BOOKING_CUTOFFS, timeZone: CAMPUS_TIME_ZONE, lateBookingsAllowed: ALLOW_LATE_BOOKINGS });
     } catch (error) {
         next(error);
     }
@@ -1422,16 +1454,19 @@ app.delete('/api/push/subscriptions', requireAuth, async (req, res, next) => {
 app.post('/api/check-ins/qr-pass', requireAuth, requireRole('student'), async (req, res, next) => {
     try {
         const { date, meal } = req.body;
-        if (date !== todayString() || !isValidDateKey(date) || !validMeal(meal)) {
-            return res.status(400).json({ message: 'QR passes are available only for a valid meal booked for today.' });
+        const today = todayString();
+        const maxDate = new Date(`${today}T00:00:00.000Z`);
+        maxDate.setUTCDate(maxDate.getUTCDate() + 14);
+        if (!isValidDateKey(date) || date < today || date > maxDate.toISOString().slice(0, 10) || !validMeal(meal)) {
+            return res.status(400).json({ message: 'Choose a valid meal date within the 14-day booking window.' });
         }
         const booking = await Booking.findOne({ userId: req.user.userId, date, meal, status: 'booked' }).lean();
         if (!booking) return res.status(409).json({ message: 'Book this meal before requesting an entry pass.' });
-        const expiresAt = Date.now() + 90_000;
+        const expiresAt = campusDateEndTimestamp(date);
         const token = signQrPayload({ userId: req.user.userId, date, meal, exp: expiresAt, nonce: crypto.randomBytes(8).toString('hex') });
         const qrText = `MESSMATE_QR|${token}`;
         const qrDataUrl = await QRCode.toDataURL(qrText, { errorCorrectionLevel: 'M', margin: 4, width: 384 });
-        res.json({ qrDataUrl, expiresAt, date, meal, expiresInSeconds: 90 });
+        res.json({ qrDataUrl, expiresAt, date, meal, expiresInSeconds: Math.max(0, Math.ceil((expiresAt - Date.now()) / 1000)) });
     } catch (error) { next(error); }
 });
 
@@ -2046,7 +2081,7 @@ app.get('/api/payments/:paymentId/receipt', requireAuth, requireRole('student'),
             ['Student ID', payment.userId],
             ['Fee period', monthLabel(payment.month)],
             ['Amount paid', `${payment.currency} ${Number(payment.amount).toFixed(2)}`],
-            ['Payment method', payment.provider === 'demo' ? 'Demo (no money transferred)' : payment.provider === 'wallet' ? 'MessMate wallet ledger' : 'Razorpay'],
+            ['Payment method', payment.provider === 'demo' ? `Demo${payment.demoMethod ? ` (${payment.demoMethod.toUpperCase()})` : ''} (no money transferred)` : payment.provider === 'wallet' ? 'MessMate wallet ledger' : 'Razorpay'],
             ['Status', 'Paid'],
             ['Paid at', payment.paidAt ? new Date(payment.paidAt).toLocaleString() : 'Date unavailable']
         ];
@@ -2060,13 +2095,21 @@ app.get('/api/payments/:paymentId/receipt', requireAuth, requireRole('student'),
 
 app.post('/api/payments/checkout', paymentRateLimiter, requireAuth, requireRole('student'), async (req, res, next) => {
     try {
+        const repeatDemoPayment = req.body?.repeatDemoPayment;
+        if (repeatDemoPayment !== undefined && typeof repeatDemoPayment !== 'boolean') {
+            return res.status(400).json({ message: 'The repeat demo payment option must be true or false.' });
+        }
         if (!hasRazorpayConfig() && !ALLOW_DEMO_PAYMENTS) {
             return res.status(503).json({ message: 'Real payment processing is not configured.' });
         }
         const month = currentMonthKey();
         const existingPaid = await Payment.findOne({ userId: req.user.userId, month, status: 'paid' }).lean();
 
-        if (existingPaid) {
+        if (repeatDemoPayment && (!IS_DEMO_MODE || !ALLOW_DEMO_PAYMENTS || hasRazorpayConfig() || existingPaid?.provider !== 'demo')) {
+            return res.status(403).json({ message: 'Only a paid demo fee can be restarted in simulated payment mode.' });
+        }
+
+        if (existingPaid && !repeatDemoPayment) {
             return res.json({
                 alreadyPaid: true,
                 gateway: existingPaid.provider,
@@ -2095,9 +2138,8 @@ app.post('/api/payments/checkout', paymentRateLimiter, requireAuth, requireRole(
             orderId = order.id;
         }
 
-        const payment = await Payment.findOneAndUpdate(
-            { userId: req.user.userId, month },
-            {
+        const paymentUpdate = {
+            $set: {
                 userId: req.user.userId,
                 month,
                 amount: MESS_MONTHLY_FEE,
@@ -2106,7 +2148,14 @@ app.post('/api/payments/checkout', paymentRateLimiter, requireAuth, requireRole(
                 provider,
                 orderId,
                 createdAt: new Date()
-            },
+            }
+        };
+        if (repeatDemoPayment) {
+            paymentUpdate.$unset = { demoMethod: 1, paymentId: 1, signature: 1, paidAt: 1 };
+        }
+        const payment = await Payment.findOneAndUpdate(
+            { userId: req.user.userId, month },
+            paymentUpdate,
             { upsert: true, returnDocument: 'after', setDefaultsOnInsert: true }
         );
 
@@ -2123,7 +2172,7 @@ app.post('/api/payments/checkout', paymentRateLimiter, requireAuth, requireRole(
 
 app.post('/api/payments/verify', paymentRateLimiter, requireAuth, requireRole('student'), async (req, res, next) => {
     try {
-        const { paymentRecordId, razorpay_order_id, razorpay_payment_id, razorpay_signature } = req.body;
+        const { paymentRecordId, razorpay_order_id, razorpay_payment_id, razorpay_signature, demoMethod } = req.body;
         const payment = await Payment.findOne({ _id: paymentRecordId, userId: req.user.userId });
 
         if (!payment) {
@@ -2132,6 +2181,10 @@ app.post('/api/payments/verify', paymentRateLimiter, requireAuth, requireRole('s
 
         if (payment.status === 'paid') {
             return res.json({ bill: paymentBill(formatDoc(payment), req.user.userId) });
+        }
+
+        if (demoMethod !== undefined && (payment.provider !== 'demo' || !['upi', 'card'].includes(demoMethod))) {
+            return res.status(400).json({ message: 'Choose a supported demo payment method.' });
         }
 
         if (payment.provider === 'razorpay') {
@@ -2157,9 +2210,10 @@ app.post('/api/payments/verify', paymentRateLimiter, requireAuth, requireRole('s
             payment.paymentId = razorpay_payment_id;
             payment.signature = razorpay_signature;
         } else {
-            if (!ALLOW_DEMO_PAYMENTS) {
+            if (payment.provider !== 'demo' || !ALLOW_DEMO_PAYMENTS) {
                 return res.status(400).json({ message: 'Demo payment verification is disabled.' });
             }
+            if (demoMethod) payment.demoMethod = demoMethod;
             payment.paymentId = `demo_pay_${crypto.randomBytes(10).toString('hex')}`;
             payment.signature = 'demo';
         }

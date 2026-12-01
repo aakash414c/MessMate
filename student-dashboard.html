@@ -166,13 +166,50 @@
     <div id="qrPassModal" class="modal" aria-hidden="true">
         <div class="modal-content qr-pass-modal" role="dialog" aria-modal="true" aria-labelledby="qrPassTitle">
             <button class="close" type="button" aria-label="Close QR pass" onclick="closeModal('qrPassModal')">&times;</button>
-            <p class="eyebrow">Today's booked meal</p>
+            <p class="eyebrow">Booked meal</p>
             <h2 id="qrPassTitle">Meal entry pass</h2>
             <p id="qrPassDetails" class="payment-subtitle"></p>
-            <img id="qrPassImage" class="qr-pass-image" alt="Short-lived MessMate meal entry QR code">
+            <img id="qrPassImage" class="qr-pass-image" alt="Date-bound MessMate meal entry QR code">
             <p id="qrPassCountdown" class="qr-pass-countdown" role="status" aria-live="polite">Preparing pass…</p>
-            <p class="qr-pass-help">Show this code to mess staff. It expires shortly and can only be used once for an active booking.</p>
+            <p class="qr-pass-help">Show this code to mess staff on the booked date. It expires at the end of that campus day and can only be used once for an active booking.</p>
             <button class="btn btn-secondary" type="button" onclick="showQrPass(currentQrMeal)">Refresh pass</button>
+        </div>
+    </div>
+
+    <div id="demoPaymentModal" class="modal" aria-hidden="true">
+        <div class="modal-content demo-payment-modal" role="dialog" aria-modal="true" aria-labelledby="demoPaymentTitle">
+            <button class="close" type="button" aria-label="Close demo payment" onclick="closeModal('demoPaymentModal')">&times;</button>
+            <p class="eyebrow">Simulated demo checkout</p>
+            <h2 id="demoPaymentTitle">Pay mess fee</h2>
+            <p class="demo-payment-warning">Demo only: no money moves. Do not enter real payment details. Use only the sample values shown below.</p>
+            <p class="demo-payment-amount">Amount <strong id="demoPaymentAmount">INR 0</strong></p>
+            <form class="demo-payment-form" onsubmit="submitDemoPayment(event)">
+                <fieldset class="demo-payment-methods">
+                    <legend>Choose demo method</legend>
+                    <label><input type="radio" name="demoPaymentMethod" value="upi" checked onchange="setDemoPaymentMethod()"> UPI</label>
+                    <label><input type="radio" name="demoPaymentMethod" value="card" onchange="setDemoPaymentMethod()"> Card</label>
+                </fieldset>
+                <div id="demoUpiFields" class="demo-payment-fields">
+                    <label for="demoUpiId">Demo UPI ID</label>
+                    <input id="demoUpiId" type="text" inputmode="email" autocomplete="off" maxlength="40" placeholder="student@demo">
+                    <small>Use a dummy ID ending in @demo, such as student@demo.</small>
+                </div>
+                <div id="demoCardFields" class="demo-payment-fields" hidden>
+                    <label for="demoCardNumber">Test card number</label>
+                    <input id="demoCardNumber" type="text" inputmode="numeric" autocomplete="off" maxlength="19" placeholder="4111 1111 1111 1111">
+                    <small>Use only 4111 1111 1111 1111, a future expiry, and any 3-digit CVV.</small>
+                    <div class="demo-card-details">
+                        <label for="demoCardExpiry">Expiry (MM/YY)
+                            <input id="demoCardExpiry" type="text" inputmode="numeric" autocomplete="off" maxlength="5" placeholder="MM/YY">
+                        </label>
+                        <label for="demoCardCvv">CVV
+                            <input id="demoCardCvv" type="password" inputmode="numeric" autocomplete="off" maxlength="3" placeholder="123">
+                        </label>
+                    </div>
+                </div>
+                <p id="demoPaymentError" class="demo-payment-error" role="alert" aria-live="polite"></p>
+                <button id="demoPaymentSubmit" class="pay-btn" type="submit">Pay demo fee</button>
+            </form>
         </div>
     </div>
 
