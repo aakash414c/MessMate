@@ -10,6 +10,10 @@ services:
     envVars:
       - key: NODE_ENV
         value: production
+      - key: MESSMATE_DEMO_MODE
+        value: "false"
+      - key: ALLOW_DEMO_PAYMENTS
+        value: "false"
       - key: TZ
         value: Asia/Kolkata
       - key: MONGODB_URI

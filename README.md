@@ -93,13 +93,14 @@ Create a `.env` file based on `.env.example` and set values such as:
 | `MESS_MONTHLY_FEE` | `2500` | Monthly fee in INR |
 | `RAZORPAY_KEY_ID` | empty | Razorpay key ID |
 | `RAZORPAY_KEY_SECRET` | empty | Razorpay secret |
-| `ALLOW_DEMO_PAYMENTS` | `true` locally | Enables clearly labeled simulated checkout for development only; no money moves. Production startup rejects `true`. |
+| `ALLOW_DEMO_PAYMENTS` | `true` locally | Enables clearly labeled simulated checkout; required with `MESSMATE_DEMO_MODE=true` on the isolated hosted demo, never on the live-payment service. No money moves. |
+| `MESSMATE_DEMO_MODE` | `false` | Allows simulated payments on the isolated hosted demo service only. It must not be enabled on the live-payment service. |
 
 ## Production Gate
 
-Production startup requires an authenticated, persistent MongoDB URI, a stable 32-byte `QR_SIGNING_SECRET`, and Razorpay key credentials. The production verifier rejects localhost databases, partial VAPID/bootstrap key pairs, and demo payments. Demo accounts and simulated payments are disabled in production. To accept real payments, configure the Razorpay key ID and secret in the server environment. Student accounts must be provisioned by an administrator before public registration can activate them.
+Production startup requires an authenticated, persistent MongoDB URI and a stable 32-byte `QR_SIGNING_SECRET`. The live-payment service also requires live Razorpay key credentials and rejects simulated payments. A separate hosted demo service can explicitly enable simulated payments with `MESSMATE_DEMO_MODE=true`; that mode rejects all Razorpay credentials and never transfers money. Keep its database separate from live student data. Demo accounts are disabled in production, and student accounts must be provisioned by an administrator.
 
-Local development enables a simulated Razorpay-free checkout by default. It records an academic demo payment only; it does not charge a card or transfer money. To use the real provider, set `RAZORPAY_KEY_ID` and `RAZORPAY_KEY_SECRET` from your Razorpay account and leave `ALLOW_DEMO_PAYMENTS=false`.
+Local development enables a simulated Razorpay-free checkout by default. It records an academic demo payment only; it does not charge a card or transfer money. To use the real provider, set `RAZORPAY_KEY_ID` and `RAZORPAY_KEY_SECRET` from your Razorpay account and leave both `ALLOW_DEMO_PAYMENTS=false` and `MESSMATE_DEMO_MODE=false`.
 
 ## Demo Accounts
 
@@ -186,11 +187,15 @@ The backup directory is `backups/` by default. Set `BACKUP_DIR` to a protected e
 ## Production Deployment
 
 1. Push the project to GitHub and create a MongoDB Atlas database and dedicated database user for the app. Configure Atlas network access so the Render service can reach the cluster; do not commit database credentials.
-2. In Render, create a Blueprint from the repository. Render reads `render.yaml`; set `MONGODB_URI` to the authenticated Atlas URI and add matching live `RAZORPAY_KEY_ID` and `RAZORPAY_KEY_SECRET` values. Generate a VAPID pair with `npm run generate-vapid-keys` and add both values to Render if browser alerts are needed. Keep the private key secret. For the first deployment, set both `BOOTSTRAP_ADMIN_USER_ID` (4-32 letters, digits, `_` or `-`) and `BOOTSTRAP_ADMIN_PASSWORD` (12-200 characters meeting the password policy), or leave both empty and provision an administrator through another trusted process. Render generates the stable `QR_SIGNING_SECRET`.
+2. In Render, create a Blueprint from the repository using `render.yaml`; set `MONGODB_URI` to the authenticated Atlas URI and add matching live `RAZORPAY_KEY_ID` and `RAZORPAY_KEY_SECRET` values. Generate a VAPID pair with `npm run generate-vapid-keys` and add both values to Render if browser alerts are needed. Keep the private key secret. For the first deployment, set both `BOOTSTRAP_ADMIN_USER_ID` (4-32 letters, digits, `_` or `-`) and `BOOTSTRAP_ADMIN_PASSWORD` (12-200 characters meeting the password policy), or leave both empty and provision an administrator through another trusted process. Render generates the stable `QR_SIGNING_SECRET`.
 3. Render runs `npm run start:production`, which validates configuration before starting the server; deployment fails with a clear message if required values are missing or inconsistent. After deployment, verify `/api/health` returns `{"status":"ok","app":"MessMate","database":"connected"}` and sign in with the bootstrap administrator. Then remove both bootstrap environment values from Render; keep the created admin account.
 4. To enable deployments after successful GitHub checks, create a Render deploy hook for the service and add its URL as the `RENDER_DEPLOY_HOOK_URL` repository secret under GitHub **Settings > Secrets and variables > Actions**. The workflow deploys `main` only after the build succeeds. Disable Render's automatic deploy on push when using the hook, so an unchecked deployment does not race the workflow. Until the secret is added, CI succeeds and reports that deployment was skipped.
 
 Never commit `.env` or paste production secrets into source files. Set `MESSMATE_PUBLIC_URL` only for a custom domain or a non-Render host; Render's public URL is detected automatically. See [Render's Node/Express deployment guide](https://render.com/docs/deploy-node-express-app), [Render environment-variable guidance](https://render.com/docs/configure-environment-variables), and [MongoDB Atlas connection setup](https://www.mongodb.com/docs/atlas/connect-to-database-deployment/).
+
+### Public demo deployment (simulated payments)
+
+Use the separate `render.demo.yaml` Blueprint only for a public academic demo. When creating the Blueprint in Render, select `render.demo.yaml` as its specification file. Create a dedicated MongoDB Atlas database for it, then provide its authenticated URI and one-time bootstrap administrator credentials in Render. This deployment keeps production HTTPS/cookie/security checks, but all simulated fee checkouts are explicitly marked as demos and move no money. Do not connect this service to live student data or add Razorpay keys. After the first successful login, remove the bootstrap administrator environment values and provision only test student accounts. Render assigns the public HTTPS URL after deployment.
 
 ## License
 

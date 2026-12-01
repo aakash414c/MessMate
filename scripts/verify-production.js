@@ -2,15 +2,33 @@ require('dotenv').config();
 
 function validateProductionEnvironment(environment = process.env) {
     const errors = [];
-    const required = ['MONGODB_URI', 'QR_SIGNING_SECRET', 'RAZORPAY_KEY_ID', 'RAZORPAY_KEY_SECRET'];
+    const demoMode = environment.MESSMATE_DEMO_MODE === 'true';
+    const required = ['MONGODB_URI', 'QR_SIGNING_SECRET'];
+    if (!demoMode) required.push('RAZORPAY_KEY_ID', 'RAZORPAY_KEY_SECRET');
 
     for (const name of required) {
         if (!environment[name]?.trim()) errors.push(`${name} is required.`);
     }
 
     if (environment.NODE_ENV !== 'production') errors.push('Set NODE_ENV=production.');
-    if (environment.RAZORPAY_KEY_ID && !/^rzp_live_[A-Za-z0-9]+$/.test(environment.RAZORPAY_KEY_ID)) {
-        errors.push('RAZORPAY_KEY_ID must be a live Razorpay key.');
+    if (environment.MESSMATE_DEMO_MODE && !['true', 'false'].includes(environment.MESSMATE_DEMO_MODE)) {
+        errors.push('MESSMATE_DEMO_MODE must be true or false.');
+    }
+
+    if (demoMode) {
+        if (environment.ALLOW_DEMO_PAYMENTS !== 'true') {
+            errors.push('MESSMATE_DEMO_MODE=true requires ALLOW_DEMO_PAYMENTS=true.');
+        }
+        if (environment.RAZORPAY_KEY_ID || environment.RAZORPAY_KEY_SECRET) {
+            errors.push('Razorpay credentials must not be configured in simulated demo mode.');
+        }
+    } else {
+        if (environment.RAZORPAY_KEY_ID && !/^rzp_live_[A-Za-z0-9]+$/.test(environment.RAZORPAY_KEY_ID)) {
+            errors.push('RAZORPAY_KEY_ID must be a live Razorpay key.');
+        }
+        if (environment.ALLOW_DEMO_PAYMENTS === 'true') {
+            errors.push('ALLOW_DEMO_PAYMENTS must not be true in production unless MESSMATE_DEMO_MODE=true.');
+        }
     }
 
     const mongoUri = environment.MONGODB_URI || '';
@@ -58,10 +76,6 @@ function validateProductionEnvironment(environment = process.env) {
         !/[^A-Za-z0-9]/.test(bootstrapPassword)
     )) {
         errors.push('BOOTSTRAP_ADMIN_PASSWORD must be 12-200 characters and include upper/lowercase letters, a number, and a symbol.');
-    }
-
-    if (environment.ALLOW_DEMO_PAYMENTS === 'true') {
-        errors.push('ALLOW_DEMO_PAYMENTS must not be true in production.');
     }
 
     const publicUrl = environment.MESSMATE_PUBLIC_URL;

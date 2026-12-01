@@ -295,7 +295,7 @@ Recorded checks support core workflow and access-control behavior in a local dem
 | VAPID_PUBLIC_KEY / VAPID_PRIVATE_KEY / VAPID_SUBJECT | Optional browser push | `npm run generate-vapid-keys` writes a stable local pair to `.env`; in production, set the matching pair as host secrets. Keep the private key secret. |
 | MESS_MONTHLY_FEE | Classroom fee value | INR 2500 |
 | RAZORPAY_KEY_ID / SECRET | Optional provider workflow | Empty until configured with valid credentials. |
-| ALLOW_DEMO_PAYMENTS | Local simulated checkout | Enabled in development only; demo payments do not transfer money and production rejects this setting. |
+| ALLOW_DEMO_PAYMENTS / MESSMATE_DEMO_MODE | Simulated checkout | Enabled locally or on the separate public academic-demo service; the live-payment service rejects it. Demo payments do not transfer money. |
 
 ## 9.3 Demo and upgrade notes
 Seeded accounts are for classroom use. Student IDs are format-checked, not verified against a university directory. Before upgrading an existing database, stop the app and make a backup. Follow the README upgrade procedure and keep the backup until login, bookings, menus and reports are checked.
@@ -305,6 +305,7 @@ Seeded accounts are for classroom use. Student IDs are format-checked, not verif
 - Signed QR generation, server validation and duplicate prevention have automated integration coverage. Browser-camera scanning still needs end-to-end verification on target devices; it requires camera permission and localhost or HTTPS. No physical handheld scanner is connected.
 - Wallet credits are administrator-entered classroom ledger entries that can settle a fee in-app. They are not real or transferable funds; students cannot top up, transfer or refund them.
 - Simulated checkout works locally and is explicitly labeled; it does not transfer money. Real Razorpay sandbox behavior requires provider credentials and still needs verification.
+- A separate Render Blueprint is provided for a public simulated-payment demo. It requires its own persistent database and hosting account; the live-payment Blueprint remains restricted to live Razorpay credentials.
 - Browser push is optional, requires stable VAPID keys and user opt-in, and still needs delivery verification in the target environment.
 - Bulk actions cover visible duties and complaints; other records do not have bulk mutation controls.
 - CO2e estimates require a staff-entered factor/source; no automatic factor database or avoided-emissions calculation exists.

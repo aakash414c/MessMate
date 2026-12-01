@@ -16,6 +16,7 @@ const validEnvironment = {
     BOOTSTRAP_ADMIN_USER_ID: '',
     BOOTSTRAP_ADMIN_PASSWORD: '',
     ALLOW_DEMO_PAYMENTS: 'false',
+    MESSMATE_DEMO_MODE: 'false',
     MESSMATE_PUBLIC_URL: ''
 };
 
@@ -30,6 +31,34 @@ function verify(overrides = {}) {
 test('production verifier accepts a complete production environment', () => {
     const result = verify();
     assert.equal(result.status, 0, result.stderr);
+});
+
+test('production verifier accepts an isolated simulated-payment demo deployment', () => {
+    const result = verify({
+        RAZORPAY_KEY_ID: '',
+        RAZORPAY_KEY_SECRET: '',
+        ALLOW_DEMO_PAYMENTS: 'true',
+        MESSMATE_DEMO_MODE: 'true'
+    });
+    assert.equal(result.status, 0, result.stderr);
+});
+
+test('production verifier rejects Razorpay credentials in simulated demo mode', () => {
+    const result = verify({
+        ALLOW_DEMO_PAYMENTS: 'true',
+        MESSMATE_DEMO_MODE: 'true'
+    });
+    assert.equal(result.status, 1);
+    assert.match(result.stderr, /must not be configured in simulated demo mode/);
+});
+
+test('production verifier requires simulated payments to be enabled in demo mode', () => {
+    const result = verify({
+        ALLOW_DEMO_PAYMENTS: 'false',
+        MESSMATE_DEMO_MODE: 'true'
+    });
+    assert.equal(result.status, 1);
+    assert.match(result.stderr, /requires ALLOW_DEMO_PAYMENTS=true/);
 });
 
 test('production verifier accepts the authenticated Docker database service URI', () => {
@@ -58,7 +87,7 @@ test('production verifier rejects partial bootstrap credentials and demo payment
     });
     assert.equal(result.status, 1);
     assert.match(result.stderr, /both bootstrap admin values/);
-    assert.match(result.stderr, /ALLOW_DEMO_PAYMENTS/);
+    assert.match(result.stderr, /MESSMATE_DEMO_MODE=true/);
 });
 
 test('production launcher stops before application startup when verification fails', () => {

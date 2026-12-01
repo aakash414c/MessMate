@@ -1,0 +1,26 @@
+services:
+  - type: web
+    name: messmate-public-demo
+    runtime: node
+    region: singapore
+    plan: starter
+    buildCommand: npm ci --omit=dev
+    startCommand: npm run start:production
+    healthCheckPath: /api/health
+    envVars:
+      - key: NODE_ENV
+        value: production
+      - key: MESSMATE_DEMO_MODE
+        value: "true"
+      - key: ALLOW_DEMO_PAYMENTS
+        value: "true"
+      - key: TZ
+        value: Asia/Kolkata
+      - key: MONGODB_URI
+        sync: false
+      - key: QR_SIGNING_SECRET
+        generateValue: true
+      - key: BOOTSTRAP_ADMIN_USER_ID
+        sync: false
+      - key: BOOTSTRAP_ADMIN_PASSWORD
+        sync: false
