@@ -424,6 +424,12 @@ async function loadBookings() {
             ? Object.entries(saved).filter(([, status]) => status === 'booked').map(([meal]) => meal)
             : []);
         updateQrPassButtons(date, saved);
+        const status = document.getElementById('bookingStatus');
+        if (isToday && Object.values(cutoffs).every(cutoff => campusMinutesSinceMidnight(now) >= cutoffMinutes(cutoff))) {
+            status.textContent = 'Today’s meal cutoffs have passed. Select a future date above to reserve; QR passes are only for today’s saved bookings.';
+        } else if (!isToday) {
+            status.textContent = 'Select Reserve for each meal, then Save meal bookings. QR passes are available only on the booked date.';
+        }
         for (const meal of ['breakfast', 'lunch', 'snacks', 'dinner']) {
             attendanceData[meal] = saved[meal] === 'booked' ? 'yes' : 'no';
             selectAttendance(meal, attendanceData[meal]);
