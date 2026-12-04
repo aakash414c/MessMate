@@ -1,18 +1,36 @@
 let currentLoginType = 'student';
+let loginChallengeId = '';
+let signupChallengeId = '';
+
+function setInputGroupState(groupId, hidden) {
+    const group = document.getElementById(groupId);
+    if (!group) return;
+    group.hidden = hidden;
+    group.querySelectorAll('input').forEach(input => {
+        input.disabled = hidden;
+    });
+}
 
 function showLoginModal(type = 'student') {
     const modal = document.getElementById('loginModal');
-    modal.style.display = 'flex';
+    modal.classList.add('is-visible');
     modal.setAttribute('aria-hidden', 'false');
     switchLoginType(type);
 }
 
 function closeLoginModal() {
     const modal = document.getElementById('loginModal');
-    modal.style.display = 'none';
+    modal.classList.remove('is-visible');
     modal.setAttribute('aria-hidden', 'true');
     document.getElementById('userId').value = '';
     document.getElementById('password').value = '';
+    document.getElementById('loginEmail').value = '';
+    document.getElementById('loginOtp').value = '';
+    document.getElementById('loginOtp').required = false;
+    loginChallengeId = '';
+    setInputGroupState('loginCredentials', false);
+    setInputGroupState('loginOtpGroup', true);
+    document.getElementById('loginSubmit').textContent = 'LOGIN';
 }
 
 function toggleMobileMenu(shouldOpen) {
@@ -36,11 +54,35 @@ document.addEventListener('keydown', event => {
     if (event.key === 'Escape' && document.querySelector('.nav-links.is-open')) toggleMobileMenu(false);
 });
 
-window.onclick = function(event) {
+document.addEventListener('click', event => {
     if (event.target === document.getElementById('loginModal')) closeLoginModal();
-};
+});
+
+window.registerCspAction('scroll-to-features', () => {
+    document.getElementById('features').scrollIntoView({ behavior: 'smooth' });
+});
+
+window.registerCspAction('remember-student-login', () => {
+    sessionStorage.setItem('openStudentLogin', 'true');
+});
+
+function scrollToFeatures() {
+    document.getElementById('features').scrollIntoView({ behavior: 'smooth' });
+}
+
+function rememberStudentLogin() {
+    sessionStorage.setItem('openStudentLogin', 'true');
+}
 
 function switchLoginType(type) {
+    if (type !== currentLoginType && loginChallengeId) {
+        loginChallengeId = '';
+        document.getElementById('loginOtp').value = '';
+        document.getElementById('loginOtp').required = false;
+        setInputGroupState('loginCredentials', false);
+        setInputGroupState('loginOtpGroup', true);
+        document.getElementById('loginSubmit').textContent = 'LOGIN';
+    }
     currentLoginType = type;
 
     document.querySelectorAll('.type-btn').forEach(btn => {
@@ -59,18 +101,35 @@ function switchLoginType(type) {
 async function handleLogin(event) {
     event.preventDefault();
 
-    const userId = document.getElementById('userId').value.trim();
-    const password = document.getElementById('password').value;
     const rememberMe = document.getElementById('rememberMe').checked;
 
     try {
-        const response = await fetch('/api/auth/login', {
+        const verificationStep = Boolean(loginChallengeId);
+        const response = await fetch(verificationStep ? '/api/auth/login/verify' : '/api/auth/login', {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ userId, password, type: currentLoginType })
+            body: JSON.stringify(verificationStep
+                ? { challengeId: loginChallengeId, code: document.getElementById('loginOtp').value.trim() }
+                : {
+                    userId: document.getElementById('userId').value.trim(),
+                    password: document.getElementById('password').value,
+                    type: currentLoginType,
+                    email: document.getElementById('loginEmail').value.trim()
+                })
         });
 
         const data = await response.json();
+
+        if (response.status === 202 && data.requiresOtp) {
+            loginChallengeId = data.challengeId;
+            setInputGroupState('loginCredentials', true);
+            setInputGroupState('loginOtpGroup', false);
+            document.getElementById('loginOtp').required = true;
+            document.getElementById('loginOtpHint').textContent = `Enter the code sent to ${data.email}. It expires in 10 minutes.`;
+            document.getElementById('loginSubmit').textContent = 'VERIFY EMAIL CODE';
+            document.getElementById('loginOtp').focus();
+            return;
+        }
 
         if (!response.ok) {
             alert(data.message || 'Login failed.');
@@ -91,31 +150,50 @@ async function handleLogin(event) {
             window.location.href = 'admin-dashboard.html';
         }
     } catch (error) {
-        alert('Backend is not running. Start the project with npm start.');
+        alert('Unable to connect to MessMate. Check that the server is running.');
     }
 }
 
 async function handleSignup(event) {
     event.preventDefault();
-    const userId = document.getElementById('signupStudentId').value.trim();
-    const password = document.getElementById('signupPassword').value;
-    const confirmPassword = document.getElementById('signupConfirmPassword').value;
     const message = document.getElementById('signupMessage');
     const submit = document.getElementById('signupSubmit');
-    if (password !== confirmPassword) {
-        message.textContent = 'The passwords do not match.';
-        return;
+    const verificationStep = Boolean(signupChallengeId);
+    if (!verificationStep) {
+        const password = document.getElementById('signupPassword').value;
+        if (password !== document.getElementById('signupConfirmPassword').value) {
+            message.textContent = 'The passwords do not match.';
+            return;
+        }
     }
-    message.textContent = 'Creating your account…';
+    message.textContent = verificationStep ? 'Verifying your email…' : 'Sending your verification code…';
     submit.disabled = true;
     try {
-        const response = await fetch('/api/auth/register', {
+        const response = await fetch(verificationStep ? '/api/auth/register/verify' : '/api/auth/register', {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ userId, password })
+            body: JSON.stringify(verificationStep
+                ? { challengeId: signupChallengeId, code: document.getElementById('signupOtp').value.trim() }
+                : {
+                    userId: document.getElementById('signupStudentId').value.trim(),
+                    email: document.getElementById('signupEmail').value.trim(),
+                    password: document.getElementById('signupPassword').value
+                })
         });
         const data = await response.json();
         if (!response.ok) throw new Error(data.message || 'Unable to create the account.');
+        if (response.status === 202 && data.requiresOtp) {
+            signupChallengeId = data.challengeId;
+            setInputGroupState('signupCredentials', true);
+            setInputGroupState('signupOtpGroup', false);
+            document.getElementById('signupOtp').required = true;
+            document.getElementById('signupOtpHint').textContent = `Enter the code sent to ${data.email}. It expires in 10 minutes.`;
+            submit.textContent = 'Verify email and create account';
+            document.getElementById('signupRestart').hidden = false;
+            document.getElementById('signupOtp').focus();
+            message.textContent = 'Verification code sent. Check your email.';
+            return;
+        }
         sessionStorage.setItem('userInfo', JSON.stringify({ ...data.user, loginTime: new Date().toISOString() }));
         message.textContent = 'Account created. Opening your student dashboard…';
         window.location.href = 'student-dashboard.html';
@@ -124,6 +202,17 @@ async function handleSignup(event) {
     } finally {
         submit.disabled = false;
     }
+}
+
+function restartSignup() {
+    signupChallengeId = '';
+    setInputGroupState('signupCredentials', false);
+    setInputGroupState('signupOtpGroup', true);
+    document.getElementById('signupOtp').value = '';
+    document.getElementById('signupOtp').required = false;
+    document.getElementById('signupSubmit').textContent = 'Create student account';
+    document.getElementById('signupRestart').hidden = true;
+    document.getElementById('signupMessage').textContent = 'Update your details and submit to request a new code.';
 }
 
 document.addEventListener('DOMContentLoaded', function() {

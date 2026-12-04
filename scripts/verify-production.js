@@ -3,7 +3,7 @@ require('dotenv').config();
 function validateProductionEnvironment(environment = process.env) {
     const errors = [];
     const demoMode = environment.MESSMATE_DEMO_MODE === 'true';
-    const required = ['MONGODB_URI', 'QR_SIGNING_SECRET'];
+    const required = ['MONGODB_URI', 'QR_SIGNING_SECRET', 'SMTP_HOST', 'SMTP_FROM', 'SMTP_PORT'];
     if (!demoMode) required.push('RAZORPAY_KEY_ID', 'RAZORPAY_KEY_SECRET');
 
     for (const name of required) {
@@ -19,6 +19,25 @@ function validateProductionEnvironment(environment = process.env) {
     }
     if (environment.ALLOW_LATE_BOOKINGS === 'true' && !demoMode) {
         errors.push('ALLOW_LATE_BOOKINGS=true is permitted only in simulated demo mode.');
+    }
+    if (environment.SMTP_HOST && (/\s/.test(environment.SMTP_HOST) || /^smtp(s)?:\/\//i.test(environment.SMTP_HOST))) {
+        errors.push('SMTP_HOST must be a hostname without a protocol or whitespace.');
+    }
+    if (environment.SMTP_FROM && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(environment.SMTP_FROM)) {
+        errors.push('SMTP_FROM must be a valid email address.');
+    }
+    const smtpPort = Number(environment.SMTP_PORT);
+    if (environment.SMTP_PORT && (!Number.isInteger(smtpPort) || smtpPort < 1 || smtpPort > 65535)) {
+        errors.push('SMTP_PORT must be an integer between 1 and 65535.');
+    }
+    if (environment.SMTP_SECURE && !['true', 'false'].includes(environment.SMTP_SECURE)) {
+        errors.push('SMTP_SECURE must be true or false.');
+    }
+    if (environment.SMTP_PORT === '465' && environment.SMTP_SECURE !== 'true') {
+        errors.push('SMTP_SECURE=true is required when SMTP_PORT=465.');
+    }
+    if (Boolean(environment.SMTP_USER) !== Boolean(environment.SMTP_PASS)) {
+        errors.push('Set both SMTP_USER and SMTP_PASS, or leave both empty.');
     }
 
     if (demoMode) {

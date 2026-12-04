@@ -11,6 +11,8 @@ const webpush = require('web-push');
 const { rateLimit } = require('express-rate-limit');
 const helmet = require('helmet');
 const validateProductionEnvironment = require('./scripts/verify-production');
+const MongoRateLimitStore = require('./lib/mongo-rate-limit-store');
+const createEmailService = require('./lib/email-service');
 
 const app = express();
 const PORT = process.env.PORT || 3000;
@@ -18,6 +20,8 @@ const IS_PRODUCTION = process.env.NODE_ENV === 'production';
 const CAMPUS_TIME_ZONE = process.env.TZ || 'Asia/Kolkata';
 const MONGODB_URI = process.env.MONGODB_URI || (IS_PRODUCTION ? '' : 'mongodb://127.0.0.1:27017/messplanner');
 const MESS_MONTHLY_FEE = Number(process.env.MESS_MONTHLY_FEE || 2500);
+const GEMINI_API_KEY = process.env.GEMINI_API_KEY || '';
+const GEMINI_MODEL = process.env.GEMINI_MODEL || 'gemini-3.5-flash-lite';
 const RAZORPAY_KEY_ID = process.env.RAZORPAY_KEY_ID || '';
 const RAZORPAY_KEY_SECRET = process.env.RAZORPAY_KEY_SECRET || '';
 const ALLOW_DEMO_PAYMENTS = process.env.ALLOW_DEMO_PAYMENTS === 'true';
@@ -26,12 +30,19 @@ const IS_DEMO_MODE = process.env.MESSMATE_DEMO_MODE === 'true' ||
 const ALLOW_LATE_BOOKINGS = process.env.ALLOW_LATE_BOOKINGS === 'true' && IS_DEMO_MODE;
 const DEMO_ACCOUNT_PASSWORD = process.env.DEMO_ACCOUNT_PASSWORD || 'MessMateDemo!2026';
 const QR_SIGNING_SECRET = process.env.QR_SIGNING_SECRET || (IS_PRODUCTION ? '' : crypto.randomBytes(32).toString('hex'));
+const EMAIL_OTP_TTL_MINUTES = 10;
+const EMAIL_OTP_MAX_ATTEMPTS = 5;
+const emailService = createEmailService(process.env);
 const BOOTSTRAP_ADMIN_USER_ID = process.env.BOOTSTRAP_ADMIN_USER_ID || '';
 const BOOTSTRAP_ADMIN_PASSWORD = process.env.BOOTSTRAP_ADMIN_PASSWORD || '';
 const VAPID_PUBLIC_KEY = process.env.VAPID_PUBLIC_KEY || '';
 const VAPID_PRIVATE_KEY = process.env.VAPID_PRIVATE_KEY || '';
 const VAPID_SUBJECT = process.env.VAPID_SUBJECT || 'mailto:messmate-admin@example.com';
 const PUSH_ENABLED = Boolean(VAPID_PUBLIC_KEY && VAPID_PRIVATE_KEY);
+const makeRateLimitStore = namespace => new MongoRateLimitStore({
+    namespace,
+    secret: QR_SIGNING_SECRET
+});
 if (IS_PRODUCTION) {
     const productionErrors = validateProductionEnvironment();
     if (productionErrors.length) throw new Error(`Production configuration is invalid:\n${productionErrors.join('\n')}`);
@@ -94,15 +105,32 @@ const userSchema = new mongoose.Schema({
     userId: { type: String, required: true, unique: true },
     password: { type: String, required: true },
     type: { type: String, required: true, enum: ['student', 'staff', 'manager', 'admin'] },
+    email: { type: String, lowercase: true, trim: true, default: '', maxlength: 254 },
+    emailVerified: { type: Boolean, default: false },
     active: { type: Boolean, default: true },
     mustActivate: { type: Boolean, default: false },
-    walletBalance: { type: Number, default: 0, min: 0 }
+    walletBalance: { type: Number, default: 0, min: 0 },
+    themePreference: { type: String, enum: ['light', 'dark'], default: null }
 }, { timestamps: true });
+userSchema.index({ email: 1 }, { unique: true, partialFilterExpression: { emailVerified: true } });
 
 const sessionSchema = new mongoose.Schema({
     token: { type: String, required: true, unique: true },
     userId: { type: String, required: true },
     createdAt: { type: Date, default: Date.now, expires: '7d' }
+});
+
+const emailChallengeSchema = new mongoose.Schema({
+    challengeIdHash: { type: String, required: true, unique: true },
+    purpose: { type: String, required: true, enum: ['signup', 'login'] },
+    userId: { type: String, required: true },
+    userType: { type: String, required: true, enum: ['student', 'staff', 'manager', 'admin'] },
+    email: { type: String, required: true, maxlength: 254 },
+    passwordHash: { type: String, default: '' },
+    codeHash: { type: String, required: true },
+    attempts: { type: Number, default: 0 },
+    createdAt: { type: Date, default: Date.now },
+    expiresAt: { type: Date, required: true, expires: 0 }
 });
 
 const menuSchema = new mongoose.Schema({
@@ -158,6 +186,10 @@ const reviewSchema = new mongoose.Schema({
     meal: { type: String, required: true, enum: ['breakfast', 'lunch', 'snacks', 'dinner'] },
     rating: { type: Number, required: true, min: 1, max: 5 },
     comment: { type: String, required: true },
+    response: { type: String, default: '', maxlength: 2000 },
+    responseBy: { type: String, default: '' },
+    responseAt: Date,
+    responseEmailSentAt: Date,
     timestamp: { type: Date, default: Date.now }
 });
 
@@ -166,6 +198,10 @@ const complaintSchema = new mongoose.Schema({
     meal: { type: String, required: true, enum: ['breakfast', 'lunch', 'snacks', 'dinner'] },
     subject: { type: String, required: true },
     description: { type: String, required: true },
+    response: { type: String, default: '', maxlength: 2000 },
+    responseBy: { type: String, default: '' },
+    responseAt: Date,
+    responseEmailSentAt: Date,
     status: { type: String, required: true, enum: ['pending', 'in_progress', 'resolved'], default: 'pending' },
     updatedAt: { type: Date, default: Date.now },
     timestamp: { type: Date, default: Date.now },
@@ -187,6 +223,7 @@ const paymentSchema = new mongoose.Schema({
     paymentId: String,
     signature: String,
     paidAt: Date,
+    receiptEmailSentAt: Date,
     createdAt: { type: Date, default: Date.now }
 });
 paymentSchema.index({ userId: 1, month: 1 }, { unique: true });
@@ -307,7 +344,7 @@ const purchaseOrderSchema = new mongoose.Schema({
     supplierId: { type: mongoose.Schema.Types.ObjectId, required: true },
     supplierName: { type: String, required: true },
     items: [{ itemId: mongoose.Schema.Types.ObjectId, itemName: String, quantity: { type: Number, min: 0.01 }, unitPrice: { type: Number, min: 0 } }],
-    status: { type: String, required: true, enum: ['placed', 'received', 'cancelled'], default: 'placed' },
+    status: { type: String, required: true, enum: ['placed', 'receiving', 'received', 'cancelled'], default: 'placed' },
     createdBy: { type: String, required: true },
     createdAt: { type: Date, default: Date.now },
     receivedAt: Date
@@ -315,6 +352,7 @@ const purchaseOrderSchema = new mongoose.Schema({
 
 const User = mongoose.model('User', userSchema);
 const Session = mongoose.model('Session', sessionSchema);
+const EmailChallenge = mongoose.model('EmailChallenge', emailChallengeSchema);
 const Menu = mongoose.model('Menu', menuSchema);
 const MenuSchedule = mongoose.model('MenuSchedule', menuScheduleSchema);
 const WeeklyMenu = mongoose.model('WeeklyMenu', weeklyMenuSchema);
@@ -340,6 +378,7 @@ const PurchaseOrder = mongoose.model('PurchaseOrder', purchaseOrderSchema);
 const authRateLimiter = rateLimit({
     windowMs: 15 * 60 * 1000,
     limit: 20,
+    store: makeRateLimitStore('auth'),
     standardHeaders: 'draft-8',
     legacyHeaders: false,
     message: { message: 'Too many sign-in or registration attempts. Wait 15 minutes and try again.' }
@@ -347,13 +386,23 @@ const authRateLimiter = rateLimit({
 const paymentRateLimiter = rateLimit({
     windowMs: 15 * 60 * 1000,
     limit: 12,
+    store: makeRateLimitStore('payments'),
     standardHeaders: 'draft-8',
     legacyHeaders: false,
     message: { message: 'Too many payment attempts. Wait a few minutes and try again.' }
 });
+const supportChatRateLimiter = rateLimit({
+    windowMs: 15 * 60 * 1000,
+    limit: 15,
+    store: makeRateLimitStore('support-chat'),
+    standardHeaders: 'draft-8',
+    legacyHeaders: false,
+    message: { message: 'You have sent a lot of support messages. Please wait a few minutes and try again.' }
+});
 const writeRateLimiter = rateLimit({
     windowMs: 60 * 1000,
     limit: 120,
+    store: makeRateLimitStore('writes'),
     standardHeaders: 'draft-8',
     legacyHeaders: false,
     message: { message: 'Too many requests. Please slow down and try again.' }
@@ -361,20 +410,39 @@ const writeRateLimiter = rateLimit({
 
 app.disable('x-powered-by');
 if (IS_PRODUCTION || getPublicAppUrl()) app.set('trust proxy', 1);
+const contentSecurityPolicyDirectives = {
+    defaultSrc: ["'self'"],
+    baseUri: ["'self'"],
+    objectSrc: ["'none'"],
+    frameAncestors: ["'none'"],
+    scriptSrc: ["'self'", 'https://checkout.razorpay.com', 'https://cdn.razorpay.com'],
+    scriptSrcAttr: ["'none'"],
+    styleSrc: ["'self'", "'sha256-VYoJM+B5VwF3YDs5YIEt5XASBqk8M2apkiuz5wugOu4='"],
+    styleSrcAttr: ["'none'"],
+    imgSrc: ["'self'", 'data:', 'blob:'],
+    mediaSrc: ["'self'", 'blob:'],
+    connectSrc: ["'self'", 'https://api.razorpay.com', 'https://checkout.razorpay.com'],
+    frameSrc: ['https://api.razorpay.com', 'https://checkout.razorpay.com'],
+    formAction: ["'self'", 'https://api.razorpay.com'],
+    fontSrc: ["'self'", 'data:'],
+    workerSrc: ["'self'", 'blob:'],
+    manifestSrc: ["'self'"]
+};
+if (IS_PRODUCTION) contentSecurityPolicyDirectives.upgradeInsecureRequests = [];
 app.use(helmet({
-    contentSecurityPolicy: false,
+    contentSecurityPolicy: { directives: contentSecurityPolicyDirectives },
     crossOriginEmbedderPolicy: false,
     crossOriginOpenerPolicy: { policy: 'same-origin-allow-popups' },
     referrerPolicy: { policy: 'strict-origin-when-cross-origin' },
     strictTransportSecurity: IS_PRODUCTION ? { maxAge: 31536000, includeSubDomains: false } : false
 }));
-if (IS_PRODUCTION) {
-    app.use((req, res, next) => {
-        res.setHeader('Content-Security-Policy-Report-Only', "default-src 'self'; base-uri 'self'; object-src 'none'; frame-ancestors 'none'; img-src 'self' data: blob:; media-src 'self' blob:; connect-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; form-action 'self'");
-        next();
-    });
-}
 app.use(express.json({ limit: '1mb' }));
+app.use('/api', (req, res, next) => {
+    if (req.body !== undefined && (req.body === null || typeof req.body !== 'object' || Array.isArray(req.body))) {
+        return res.status(400).json({ message: 'Request body must be a JSON object.' });
+    }
+    next();
+});
 app.use('/api', (req, res, next) => {
     if (!['GET', 'HEAD', 'OPTIONS'].includes(req.method)) return writeRateLimiter(req, res, next);
     next();
@@ -535,6 +603,135 @@ function verifyPassword(password, encoded) {
     });
 }
 
+function normalizeEmail(value) {
+    return typeof value === 'string' ? value.trim().toLowerCase() : '';
+}
+
+function isValidEmail(value) {
+    return typeof value === 'string' && value.length <= 254 && /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(value);
+}
+
+function maskEmail(email) {
+    const [localPart, domain] = email.split('@');
+    return `${localPart.slice(0, 1)}${'*'.repeat(Math.max(2, Math.min(localPart.length - 1, 6)))}@${domain}`;
+}
+
+function hashEmailCode(challengeIdHash, code) {
+    return crypto.createHmac('sha256', QR_SIGNING_SECRET).update(`${challengeIdHash}:${code}`).digest('hex');
+}
+
+async function createEmailChallenge({ purpose, userId, userType, email, passwordHash = '' }) {
+    if (!emailService.configured) return null;
+    const challengeId = crypto.randomBytes(32).toString('base64url');
+    const challengeIdHash = crypto.createHash('sha256').update(challengeId).digest('hex');
+    const code = String(crypto.randomInt(100000, 1000000));
+    const expiresAt = new Date(Date.now() + EMAIL_OTP_TTL_MINUTES * 60 * 1000);
+    await EmailChallenge.deleteMany({ userId, purpose });
+    await EmailChallenge.create({
+        challengeIdHash,
+        purpose,
+        userId,
+        userType,
+        email,
+        passwordHash,
+        codeHash: hashEmailCode(challengeIdHash, code),
+        expiresAt
+    });
+    try {
+        await emailService.send({
+            to: email,
+            subject: 'Your MessMate verification code',
+            text: `Your MessMate verification code is ${code}.\n\nIt expires in ${EMAIL_OTP_TTL_MINUTES} minutes. If you did not request this code, you can ignore this email.`
+        });
+    } catch (error) {
+        await EmailChallenge.deleteOne({ challengeIdHash });
+        console.error('Verification email delivery failed:', error.code || error.name || 'UnknownError', error.responseCode || '');
+        return null;
+    }
+    return {
+        requiresOtp: true,
+        challengeId,
+        email: maskEmail(email),
+        expiresInSeconds: EMAIL_OTP_TTL_MINUTES * 60
+    };
+}
+
+async function consumeEmailChallenge(challengeId, code, purpose) {
+    if (typeof challengeId !== 'string' || challengeId.length > 100 || typeof code !== 'string' || !/^\d{6}$/.test(code)) {
+        return { error: 'Enter the six-digit verification code from your email.' };
+    }
+    const challengeIdHash = crypto.createHash('sha256').update(challengeId).digest('hex');
+    const challenge = await EmailChallenge.findOneAndUpdate(
+        { challengeIdHash, purpose, expiresAt: { $gt: new Date() }, attempts: { $lt: EMAIL_OTP_MAX_ATTEMPTS } },
+        { $inc: { attempts: 1 } },
+        { returnDocument: 'after' }
+    ).lean();
+    if (!challenge) return { error: 'This verification code has expired or reached its attempt limit. Start again.' };
+    const expected = Buffer.from(challenge.codeHash, 'hex');
+    const actual = Buffer.from(hashEmailCode(challengeIdHash, code), 'hex');
+    if (expected.length !== actual.length || !crypto.timingSafeEqual(expected, actual)) {
+        return { error: 'That verification code is incorrect.' };
+    }
+    const consumed = await EmailChallenge.deleteOne({ _id: challenge._id, attempts: challenge.attempts });
+    if (consumed.deletedCount !== 1) return { error: 'This verification code has already been used. Start again.' };
+    return { challenge };
+}
+
+async function createSession(res, user) {
+    const token = crypto.randomBytes(24).toString('hex');
+    await Session.create({ token: sessionHash(token), userId: user.userId });
+    setSessionCookie(res, token);
+}
+
+async function sendStudentReplyEmail(userId, kind, subject, response) {
+    const user = await User.findOne({ userId, emailVerified: true }).select('email').lean();
+    if (!user?.email || !emailService.configured) return false;
+    try {
+        await emailService.send({
+            to: user.email,
+            subject: `MessMate has replied to your ${kind}`,
+            text: `There is a new response to your ${kind} in MessMate.\n\n${kind === 'complaint' ? `Subject: ${subject}\n\n` : ''}Response:\n${response}\n\nSign in to MessMate if you need further help.`
+        });
+        return true;
+    } catch (error) {
+        console.error('Student response email delivery failed:', error.name || 'UnknownError');
+        return false;
+    }
+}
+
+async function sendPaymentReceiptEmail(payment) {
+    const user = await User.findOne({ userId: payment.userId, emailVerified: true }).select('email').lean();
+    if (!user?.email || !emailService.configured) return false;
+    const method = payment.provider === 'demo'
+        ? `Simulated demo${payment.demoMethod ? ` (${payment.demoMethod.toUpperCase()})` : ''} — no money transferred`
+        : payment.provider === 'wallet' ? 'MessMate wallet ledger' : 'Razorpay';
+    const lines = [
+        'MessMate payment receipt',
+        `Receipt number: ${payment.paymentId || payment.orderId}`,
+        `Student ID: ${payment.userId}`,
+        `Fee period: ${monthLabel(payment.month)}`,
+        `Amount paid: ${payment.currency} ${Number(payment.amount).toFixed(2)}`,
+        `Payment method: ${method}`,
+        'Status: Paid',
+        `Paid at: ${payment.paidAt ? new Date(payment.paidAt).toLocaleString() : 'Date unavailable'}`
+    ];
+    if (payment.provider === 'demo' || payment.provider === 'wallet') {
+        lines.push('', 'Academic demo receipt. No money was transferred.');
+    }
+    try {
+        await emailService.send({
+            to: user.email,
+            subject: `MessMate fee receipt for ${monthLabel(payment.month)}`,
+            text: lines.join('\n')
+        });
+        await Payment.updateOne({ _id: payment._id }, { $set: { receiptEmailSentAt: new Date() } });
+        return true;
+    } catch (error) {
+        console.error('Payment receipt email delivery failed:', error.name || 'UnknownError');
+        return false;
+    }
+}
+
 function todayString() {
     const parts = new Intl.DateTimeFormat('en-US', {
         timeZone: CAMPUS_TIME_ZONE,
@@ -558,6 +755,10 @@ function currentMonthKey() {
     return todayString().slice(0, 7);
 }
 
+function isValidMonthKey(value) {
+    return typeof value === 'string' && /^\d{4}-\d{2}$/.test(value) && isValidDateKey(`${value}-01`);
+}
+
 function monthLabel(monthKey) {
     const [year, month] = monthKey.split('-').map(Number);
     return new Date(year, month - 1, 1).toLocaleString('en-US', {
@@ -569,7 +770,8 @@ function monthLabel(monthKey) {
 function publicUser(user) {
     return {
         userId: user.userId,
-        type: user.type
+        type: user.type,
+        themePreference: user.themePreference || null
     };
 }
 
@@ -686,6 +888,10 @@ async function requireAuth(req, res, next) {
         if (user.active === false || user.mustActivate === true) {
             await Session.deleteOne({ token: session.token });
             return res.status(403).json({ message: 'This account is not activated.' });
+        }
+        if (!user.emailVerified) {
+            await Session.deleteOne({ token: session.token });
+            return res.status(401).json({ message: 'Verify an email address during sign-in to continue.' });
         }
 
         req.user = user;
@@ -884,34 +1090,35 @@ app.get('/app-qr.png', async (req, res, next) => {
 app.post('/api/auth/register', authRateLimiter, async (req, res, next) => {
     try {
         const userId = typeof req.body.userId === 'string' ? req.body.userId.trim() : '';
+        const email = normalizeEmail(req.body.email);
         const password = req.body.password;
         if (!/^\d{12}$/.test(userId)) return res.status(400).json({ message: 'Enter your 12-digit student ID.' });
         const passwordError = passwordPolicyError(password);
         if (passwordError) return res.status(400).json({ message: passwordError });
-        let user;
+        if (!isValidEmail(email)) return res.status(400).json({ message: 'Enter a valid email address.' });
+        if (!emailService.configured) return res.status(503).json({ message: 'Email verification is unavailable. Configure SMTP before creating accounts.' });
+
+        let existingUser;
         if (IS_PRODUCTION) {
-            user = await User.findOne({ userId, type: 'student' });
-            if (!user || user.active || !user.mustActivate) {
+            existingUser = await User.findOne({ userId, type: 'student' });
+            if (!existingUser || existingUser.active || !existingUser.mustActivate) {
                 return res.status(403).json({ message: 'This student account is not eligible for self-registration. Contact the administrator.' });
             }
-            user.password = await hashPassword(password);
-            user.active = true;
-            user.mustActivate = false;
-            await user.save();
         } else {
-            user = await User.findOne({ userId });
-            if (user) {
-                return user.type === 'student'
+            existingUser = await User.findOne({ userId });
+            if (existingUser) {
+                return existingUser.type === 'student'
                     ? res.status(409).json({ message: 'An account already uses that student ID. Sign in or contact the administrator.' })
                     : res.status(409).json({ message: 'This ID is reserved for an existing account.' });
             }
-            user = await User.create({ userId, password: await hashPassword(password), type: 'student', active: true });
         }
-        const token = crypto.randomBytes(24).toString('hex');
-        await Session.create({ token: sessionHash(token), userId: user.userId });
-        setSessionCookie(res, token);
-        req.activityActor = publicUser(user);
-        res.status(201).json({ user: publicUser(user) });
+        if (await User.exists({ email, emailVerified: true })) {
+            return res.status(409).json({ message: 'This email address is already linked to a verified MessMate account.' });
+        }
+        const passwordHash = await hashPassword(password);
+        const challenge = await createEmailChallenge({ purpose: 'signup', userId, userType: 'student', email, passwordHash });
+        if (!challenge) return res.status(503).json({ message: 'The verification email could not be sent. Check SMTP configuration and try again.' });
+        res.status(202).json(challenge);
     } catch (error) {
         if (error?.code === 11000) return res.status(409).json({ message: 'An account already uses that student ID. Sign in or contact the administrator.' });
         next(error);
@@ -936,13 +1143,84 @@ app.post('/api/auth/login', authRateLimiter, async (req, res, next) => {
             return res.status(403).json({ message: 'This account is not activated. Complete registration or contact the administrator.' });
         }
 
-        const token = crypto.randomBytes(24).toString('hex');
-        await Session.create({ token: sessionHash(token), userId: user.userId });
-        setSessionCookie(res, token);
-        req.activityActor = publicUser(user);
+        const email = user.emailVerified ? user.email : normalizeEmail(req.body.email);
+        if (!user.emailVerified && !isValidEmail(email)) {
+            return res.status(400).json({ message: 'Enter an email address to verify this account.' });
+        }
+        if (!emailService.configured) return res.status(503).json({ message: 'Email verification is unavailable. Configure SMTP before signing in.' });
+        if (!user.emailVerified && await User.exists({ email, emailVerified: true })) {
+            return res.status(409).json({ message: 'This email address is already linked to another verified account.' });
+        }
+        const challenge = await createEmailChallenge({ purpose: 'login', userId: user.userId, userType: user.type, email });
+        if (!challenge) return res.status(503).json({ message: 'The verification email could not be sent. Check SMTP configuration and try again.' });
+        res.status(202).json(challenge);
+    } catch (error) {
+        next(error);
+    }
+});
 
+app.post('/api/auth/register/verify', authRateLimiter, async (req, res, next) => {
+    try {
+        const { challenge, error } = await consumeEmailChallenge(req.body.challengeId, req.body.code, 'signup');
+        if (error) return res.status(400).json({ message: error });
+        const existingUser = await User.findOne({ userId: challenge.userId });
+        let user;
+        if (IS_PRODUCTION) {
+            if (!existingUser || existingUser.type !== 'student' || existingUser.active || !existingUser.mustActivate) {
+                return res.status(403).json({ message: 'This student account is no longer eligible for self-registration.' });
+            }
+            if (await User.exists({ email: challenge.email, emailVerified: true, userId: { $ne: challenge.userId } })) {
+                return res.status(409).json({ message: 'This email address is already linked to another verified account.' });
+            }
+            existingUser.password = challenge.passwordHash;
+            existingUser.email = challenge.email;
+            existingUser.emailVerified = true;
+            existingUser.active = true;
+            existingUser.mustActivate = false;
+            user = await existingUser.save();
+        } else {
+            if (existingUser) return res.status(409).json({ message: 'An account already uses that student ID. Sign in or contact the administrator.' });
+            user = await User.create({
+                userId: challenge.userId,
+                password: challenge.passwordHash,
+                type: 'student',
+                email: challenge.email,
+                emailVerified: true,
+                active: true
+            });
+        }
+        await createSession(res, user);
+        req.activityActor = publicUser(user);
+        res.status(201).json({ user: publicUser(user) });
+    } catch (error) {
+        if (error?.code === 11000) return res.status(409).json({ message: 'That student ID or email address is already in use.' });
+        next(error);
+    }
+});
+
+app.post('/api/auth/login/verify', authRateLimiter, async (req, res, next) => {
+    try {
+        const { challenge, error } = await consumeEmailChallenge(req.body.challengeId, req.body.code, 'login');
+        if (error) return res.status(400).json({ message: error });
+        const user = await User.findOne({ userId: challenge.userId, type: challenge.userType });
+        if (!user || user.active === false || user.mustActivate === true) {
+            return res.status(403).json({ message: 'This account is not active. Contact the administrator.' });
+        }
+        if (!user.emailVerified) {
+            if (await User.exists({ email: challenge.email, emailVerified: true, userId: { $ne: user.userId } })) {
+                return res.status(409).json({ message: 'This email address is already linked to another verified account.' });
+            }
+            user.email = challenge.email;
+            user.emailVerified = true;
+            await user.save();
+        } else if (user.email !== challenge.email) {
+            return res.status(409).json({ message: 'The account email changed. Start sign-in again.' });
+        }
+        await createSession(res, user);
+        req.activityActor = publicUser(user);
         res.json({ user: publicUser(user) });
     } catch (error) {
+        if (error?.code === 11000) return res.status(409).json({ message: 'This email address is already linked to another verified account.' });
         next(error);
     }
 });
@@ -959,6 +1237,36 @@ app.post('/api/auth/logout', requireAuth, async (req, res, next) => {
 
 app.get('/api/auth/me', requireAuth, (req, res) => {
     res.json({ user: publicUser(req.user) });
+});
+
+app.get('/api/preferences/theme', async (req, res, next) => {
+    try {
+        const token = getToken(req);
+        const session = token ? await Session.findOne({ token: sessionHash(token) }).lean() : null;
+        if (!session) return res.json({ authenticated: false, themePreference: null });
+        const user = await User.findOne({
+            userId: session.userId,
+            active: { $ne: false },
+            mustActivate: { $ne: true }
+        }).select('themePreference').lean();
+        if (!user) return res.json({ authenticated: false, themePreference: null });
+        res.json({ authenticated: true, themePreference: user.themePreference || null });
+    } catch (error) {
+        next(error);
+    }
+});
+
+app.put('/api/preferences/theme', requireAuth, async (req, res, next) => {
+    try {
+        const { theme } = req.body;
+        if (!['light', 'dark'].includes(theme)) {
+            return res.status(400).json({ message: 'Choose either the light or dark theme.' });
+        }
+        await User.updateOne({ userId: req.user.userId }, { $set: { themePreference: theme } });
+        res.json({ themePreference: theme });
+    } catch (error) {
+        next(error);
+    }
 });
 
 app.get('/api/menu', requireAuth, async (req, res, next) => {
@@ -1149,6 +1457,38 @@ app.get('/api/reviews', requireAuth, async (req, res, next) => {
     }
 });
 
+app.post('/api/reviews/:id/reply', requireAuth, requireAnyRole('staff', 'manager', 'admin'), async (req, res, next) => {
+    try {
+        const response = typeof req.body.response === 'string' ? req.body.response.trim() : '';
+        if (!response || response.length > 2000) {
+            return res.status(400).json({ message: 'Write a reply of up to 2,000 characters.' });
+        }
+        if (!mongoose.isValidObjectId(req.params.id)) return res.status(404).json({ message: 'Feedback not found.' });
+        const review = await Review.findById(req.params.id);
+        if (!review) return res.status(404).json({ message: 'Feedback not found.' });
+        if (review.response === response && review.responseEmailSentAt) {
+            return res.json({ review: formatDoc(review), emailSent: true });
+        }
+        review.response = response;
+        review.responseBy = req.user.userId;
+        review.responseAt = new Date();
+        review.responseEmailSentAt = undefined;
+        await review.save();
+        const emailSent = await sendStudentReplyEmail(review.userId, 'feedback', '', response);
+        if (emailSent) {
+            review.responseEmailSentAt = new Date();
+            await review.save();
+        }
+        res.json({
+            review: formatDoc(review),
+            emailSent,
+            emailNotice: emailSent ? '' : 'Reply saved, but email delivery failed. Check SMTP and submit the same reply to retry.'
+        });
+    } catch (error) {
+        next(error);
+    }
+});
+
 app.post('/api/complaints', requireAuth, requireRole('student'), async (req, res, next) => {
     try {
         const { meal, subject, description } = req.body;
@@ -1217,6 +1557,38 @@ app.get('/api/complaints', requireAuth, requireAnyRole('staff', 'manager', 'admi
     }
 });
 
+app.post('/api/complaints/:id/reply', requireAuth, requireAnyRole('staff', 'manager', 'admin'), async (req, res, next) => {
+    try {
+        const response = typeof req.body.response === 'string' ? req.body.response.trim() : '';
+        if (!response || response.length > 2000) {
+            return res.status(400).json({ message: 'Write a reply of up to 2,000 characters.' });
+        }
+        if (!mongoose.isValidObjectId(req.params.id)) return res.status(404).json({ message: 'Complaint not found.' });
+        const complaint = await Complaint.findById(req.params.id);
+        if (!complaint) return res.status(404).json({ message: 'Complaint not found.' });
+        if (complaint.response === response && complaint.responseEmailSentAt) {
+            return res.json({ complaint: formatComplaintDoc(complaint), emailSent: true });
+        }
+        complaint.response = response;
+        complaint.responseBy = req.user.userId;
+        complaint.responseAt = new Date();
+        complaint.responseEmailSentAt = undefined;
+        await complaint.save();
+        const emailSent = await sendStudentReplyEmail(complaint.userId, 'complaint', complaint.subject, response);
+        if (emailSent) {
+            complaint.responseEmailSentAt = new Date();
+            await complaint.save();
+        }
+        res.json({
+            complaint: formatComplaintDoc(complaint),
+            emailSent,
+            emailNotice: emailSent ? '' : 'Reply saved, but email delivery failed. Check SMTP and submit the same reply to retry.'
+        });
+    } catch (error) {
+        next(error);
+    }
+});
+
 app.get('/api/complaints/:id/image', requireAuth, async (req, res, next) => {
     try {
         if (!mongoose.isValidObjectId(req.params.id)) return res.status(404).send('Image not found.');
@@ -1256,6 +1628,7 @@ app.patch('/api/complaints/:id', requireAuth, requireAnyRole('staff', 'manager',
         if (!['pending', 'in_progress', 'resolved'].includes(status)) {
             return res.status(400).json({ message: 'Choose Pending, In Progress, or Resolved.' });
         }
+        if (!mongoose.isValidObjectId(req.params.id)) return res.status(404).json({ message: 'Complaint not found.' });
         const fields = { status, updatedAt: new Date() };
         if (status === 'resolved') fields.resolvedAt = new Date();
         else fields.$unset = { resolvedAt: 1 };
@@ -1344,10 +1717,10 @@ app.get('/api/search', requireAuth, async (req, res, next) => {
         const announcements = await Announcement.find({ $or: [{ expiresAt: null }, { expiresAt: { $gt: new Date() } }], $and: [{ $or: [{ title: match }, { body: match }] }] }).sort({ createdAt: -1 }).limit(10).lean();
         announcements.forEach(row => add('Announcement', row.title, row.createdAt?.toISOString()));
         const schedules = await MenuSchedule.find({ items: match }).sort({ date: 1 }).limit(10).lean();
-        schedules.forEach(row => add('Date menu', `${row.date} ┬╖ ${row.meal}`, row.items));
+        schedules.forEach(row => add('Date menu', `${row.date} · ${row.meal}`, row.items));
         const weekly = await WeeklyMenu.find({ items: match }).limit(10).lean();
         const weekdays = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
-        weekly.forEach(row => add('Weekly menu', `${weekdays[row.dayOfWeek]} ┬╖ ${row.meal}`, row.items));
+        weekly.forEach(row => add('Weekly menu', `${weekdays[row.dayOfWeek]} · ${row.meal}`, row.items));
         const baseMenus = await Menu.find({ items: match }).limit(5).lean();
         baseMenus.forEach(row => add('Default menu', row.meal, row.items));
 
@@ -1358,18 +1731,18 @@ app.get('/api/search', requireAuth, async (req, res, next) => {
                 Complaint.find({ ...ownQuery, $or: [{ subject: match }, { description: match }, { status: match }, { meal: match }] }).sort({ timestamp: -1 }).limit(10).lean(),
                 Payment.find({ ...ownQuery, $or: [{ month: match }, { status: match }, { provider: match }] }).sort({ createdAt: -1 }).limit(5).lean()
             ]);
-            bookings.forEach(row => add('My booking', `${row.date} ┬╖ ${row.meal}`, row.status));
-            complaints.forEach(row => add('My complaint', row.subject, `${row.status} ┬╖ ${row.meal}`));
-            payments.forEach(row => add('My payment', monthLabel(row.month), `${row.status} ┬╖ ${row.provider}`));
+            bookings.forEach(row => add('My booking', `${row.date} · ${row.meal}`, row.status));
+            complaints.forEach(row => add('My complaint', row.subject, `${row.status} · ${row.meal}`));
+            payments.forEach(row => add('My payment', monthLabel(row.month), `${row.status} · ${row.provider}`));
         } else {
             const dutyQuery = req.user.type === 'staff' ? { assigneeUserId: req.user.userId, $or: [{ title: match }, { status: match }] } : { $or: [{ title: match }, { status: match }, { assigneeUserId: match }] };
             const duties = await StaffDuty.find(dutyQuery).sort({ createdAt: -1 }).limit(10).lean();
-            duties.forEach(row => add('Staff duty', row.title, `${row.assigneeUserId} ┬╖ ${row.status}`));
+            duties.forEach(row => add('Staff duty', row.title, `${row.assigneeUserId} · ${row.status}`));
             const bookings = await Booking.find({ userId: match }).sort({ date: -1 }).limit(10).lean();
-            bookings.forEach(row => add('Meal booking', `${row.date} ┬╖ ${row.meal}`, `${row.userId} ┬╖ ${row.status}`));
+            bookings.forEach(row => add('Meal booking', `${row.date} · ${row.meal}`, `${row.userId} · ${row.status}`));
             if (req.user.type === 'staff') {
                 const complaints = await Complaint.find({ $or: [{ subject: match }, { description: match }, { userId: match }, { status: match }] }).sort({ timestamp: -1 }).limit(10).lean();
-                complaints.forEach(row => add('Complaint', row.subject, `${row.userId} ┬╖ ${row.status}`));
+                complaints.forEach(row => add('Complaint', row.subject, `${row.userId} · ${row.status}`));
             }
             if (req.user.type !== 'staff') {
                 const [items, suppliers, complaints, users] = await Promise.all([
@@ -1378,9 +1751,9 @@ app.get('/api/search', requireAuth, async (req, res, next) => {
                     Complaint.find({ $or: [{ subject: match }, { description: match }, { userId: match }] }).sort({ timestamp: -1 }).limit(10).lean(),
                     req.user.type === 'admin' ? User.find({ userId: match }).select('userId type').limit(10).lean() : Promise.resolve([])
                 ]);
-                items.forEach(row => add('Inventory', row.name, `${row.quantity} ${row.unit}${row.quantity <= row.minimumQuantity ? ' ┬╖ low stock' : ''}`));
+                items.forEach(row => add('Inventory', row.name, `${row.quantity} ${row.unit}${row.quantity <= row.minimumQuantity ? ' · low stock' : ''}`));
                 suppliers.forEach(row => add('Supplier', row.name, row.contactName));
-                complaints.forEach(row => add('Complaint', row.subject, `${row.userId} ┬╖ ${row.status}`));
+                complaints.forEach(row => add('Complaint', row.subject, `${row.userId} · ${row.status}`));
                 users.forEach(row => add('Account', row.userId, row.type));
             }
             if (['manager', 'admin'].includes(req.user.type)) {
@@ -1388,13 +1761,125 @@ app.get('/api/search', requireAuth, async (req, res, next) => {
                     WasteLog.find({ $or: [{ date: match }, { meal: match }, { category: match }, { note: match }, { factorSource: match }] }).sort({ date: -1 }).limit(10).lean(),
                     PurchaseOrder.find({ $or: [{ supplierName: match }, { status: match }, { 'items.itemName': match }] }).sort({ createdAt: -1 }).limit(10).lean()
                 ]);
-                waste.forEach(row => add('Waste record', `${row.date} ┬╖ ${row.meal} ┬╖ ${row.category}`, `${row.kilograms} kg${row.factorSource ? ` ┬╖ factor source: ${row.factorSource}` : ''}`));
-                orders.forEach(row => add('Purchase order', row.supplierName, `${row.status} ┬╖ ${row.items.map(item => item.itemName).join(', ')}`));
+                waste.forEach(row => add('Waste record', `${row.date} · ${row.meal} · ${row.category}`, `${row.kilograms} kg${row.factorSource ? ` · factor source: ${row.factorSource}` : ''}`));
+                orders.forEach(row => add('Purchase order', row.supplierName, `${row.status} · ${row.items.map(item => item.itemName).join(', ')}`));
             }
         }
         res.json({ results, count: results.length });
     } catch (error) { next(error); }
 });
+
+app.post('/api/support-chat', supportChatRateLimiter, async (req, res, next) => {
+    try {
+        const messages = req.body.messages;
+        if (!Array.isArray(messages) || messages.length < 1 || messages.length > 9 || messages.length % 2 !== 1) {
+            return res.status(400).json({ message: 'Send between 1 and 9 chat messages.' });
+        }
+
+        let totalCharacters = 0;
+        const validMessages = messages.every((message, index) => {
+            if (!message || message.role !== (index % 2 === 0 ? 'user' : 'assistant')
+                || typeof message.content !== 'string' || !message.content.trim()
+                || message.content.length > 1200
+                || (index === messages.length - 1 && message.role !== 'user')) {
+                return false;
+            }
+            totalCharacters += message.content.length;
+            return true;
+        });
+        if (!validMessages || totalCharacters > 6000) {
+            return res.status(400).json({ message: 'Chat messages must be alternating text messages within the length limits.' });
+        }
+        if (!GEMINI_API_KEY) {
+            const question = messages[messages.length - 1].content;
+            return res.json({ reply: localSupportReply(question), mode: 'local' });
+        }
+
+        let providerResponse;
+        try {
+            providerResponse = await fetch(
+                `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(GEMINI_MODEL)}:generateContent`,
+                {
+                    method: 'POST',
+                    headers: {
+                        'content-type': 'application/json',
+                        'x-goog-api-key': GEMINI_API_KEY
+                    },
+                    body: JSON.stringify({
+                        systemInstruction: {
+                            parts: [{
+                                text: 'You are MessMate’s website support assistant for visitors, students, staff, managers, and administrators. Help people understand public website features and general app workflows, including account access, menus, meal bookings, complaints, reviews, wallet and fee screens, announcements, QR passes, staff tools, and reports. The student dashboard supports bookings up to 14 days ahead; Reserve saves immediately, while Cancel changes are staged until the student saves meal bookings. Booking cutoff times appear beside each meal and may vary by campus. Be friendly, concise, and clear. Do not invent campus rules, contact details, account status, or deadlines; tell people where to check in the app when unsure. You cannot see any user account records or private project data, and must not claim to have checked them. Do not ask for passwords, one-time codes, payment card details, or other sensitive personal information. For account-specific concerns or staff action, guide the person to sign in and use the relevant dashboard section or complaint form. Do not reveal private, privileged, or internal operational information. If a request is outside MessMate support, briefly say what you can help with.'
+                            }]
+                        },
+                        contents: messages.map(message => ({
+                            role: message.role === 'assistant' ? 'model' : 'user',
+                            parts: [{ text: message.content.trim() }]
+                        })),
+                        generationConfig: { temperature: 0.4, maxOutputTokens: 500 }
+                    }),
+                    signal: AbortSignal.timeout(20000)
+                }
+            );
+        } catch (error) {
+            console.error('Gemini support-chat network request failed:', error.name);
+            return res.status(502).json({ message: 'The AI helper could not connect right now. Please try again later.' });
+        }
+
+        if (!providerResponse.ok) {
+            console.error('Gemini support-chat request failed with status %d.', providerResponse.status);
+            if (providerResponse.status === 429) {
+                return res.status(503).json({ message: 'The free AI model is busy or has reached its current usage limit. Please try again later.' });
+            }
+            return res.status(502).json({ message: 'The AI helper could not answer right now. Please try again later.' });
+        }
+
+        const result = await providerResponse.json();
+        const reply = result.candidates?.[0]?.content?.parts
+            ?.map(part => typeof part.text === 'string' ? part.text : '')
+            .filter(Boolean)
+            .join('\n')
+            .trim();
+        if (!reply) return res.status(502).json({ message: 'The AI helper returned an empty answer. Please try asking another way.' });
+        res.json({ reply: reply.slice(0, 4000), mode: 'gemini' });
+    } catch (error) {
+        next(error);
+    }
+});
+
+function localSupportReply(question) {
+    const text = question.toLowerCase();
+    if (/\b(my|our)\b.*\b(account|balance|booking|payment|complaint|status)\b/.test(text)) {
+        return 'I cannot view account records. Sign in to the relevant dashboard to check your information, or contact your mess administrator for account-specific help.';
+    }
+    if (/\b(book|booking|reserve|cancel|meal|cutoff)\b/.test(text)) {
+        return 'In the student dashboard, choose a booking date (up to 14 days ahead) and select Reserve or Cancel for each meal. Reserve saves immediately; save your changes after selecting Cancel. Check the cutoff shown beside each meal.';
+    }
+    if (/\b(menu|food|dish|breakfast|lunch|snack|dinner)\b/.test(text)) {
+        return 'Students can view each meal’s menu from the MENU button in the student dashboard. Staff can publish menus from the staff dashboard; managers can review operations from their dashboard.';
+    }
+    if (/\b(complaint|issue|problem|photo|picture)\b/.test(text)) {
+        return 'Students can submit a complaint from the relevant meal card in the student dashboard, attach an optional photo, and follow its status in My complaints. Contact mess staff if you need help with an existing report.';
+    }
+    if (/\b(payment|pay|fee|wallet|credit|refund|money)\b/.test(text)) {
+        return 'The demo checkout uses sample-only values and does not transfer money. Wallet credits are administrator-entered demo ledger entries, not stored value. Real payment processing requires the institution’s configured payment provider.';
+    }
+    if (/\b(theme|dark mode|light mode|appearance)\b/.test(text)) {
+        return 'Use the theme button near the lower-left of the page to switch between light and dark appearance. Signed-in choices are saved to your account; signed-out choices remain in this browser.';
+    }
+    if (/\b(push|notification|alert|announcement|notice)\b/.test(text)) {
+        return 'Announcements appear in the dashboard. Browser push requires HTTPS or localhost, configured VAPID keys, and your permission in the browser’s site settings.';
+    }
+    if (/\b(qr|scan|camera|check.?in|attendance)\b/.test(text)) {
+        return 'A student can generate a QR pass for a saved booking. Staff can scan it only on the booked date; camera access requires browser permission on localhost or HTTPS. Staff also have a booking-checked manual fallback.';
+    }
+    if (/\b(sign.?up|register|login|log in|password|student id|user id)\b/.test(text)) {
+        return 'Students can create an account from Sign up. Student IDs are format-checked, not verified against a university directory. For a password reset or account access issue, contact your mess administrator.';
+    }
+    if (/\b(inventory|stock|supplier|purchase|duty|waste|report|admin|staff|manager)\b/.test(text)) {
+        return 'MessMate provides role-specific dashboards: staff manage menus and service tasks, managers handle inventory and operations, and administrators manage accounts and reports. Sign in with the appropriate role to see its tools.';
+    }
+    return 'I can answer common questions about bookings, menus, complaints, fees, themes, announcements, QR check-ins, and dashboard workflows. This local guide cannot access account records; sign in or contact your mess administrator for account-specific help.';
+}
 
 app.post('/api/announcements', requireAuth, requireAnyRole('staff', 'manager', 'admin'), async (req, res, next) => {
     try {
@@ -1533,6 +2018,7 @@ app.patch('/api/inventory/:id', requireAuth, requireAnyRole('manager', 'admin'),
         if (!Number.isFinite(minimumQuantity) || minimumQuantity < 0 || typeof supplier !== 'string' || supplier.length > 100) {
             return res.status(400).json({ message: 'Enter a non-negative low-stock threshold and supplier name.' });
         }
+        if (!mongoose.isValidObjectId(req.params.id)) return res.status(404).json({ message: 'Inventory item not found.' });
         const item = await InventoryItem.findByIdAndUpdate(req.params.id, { minimumQuantity, supplier: supplier.trim(), updatedAt: new Date() }, { returnDocument: 'after', runValidators: true });
         if (!item) return res.status(404).json({ message: 'Inventory item not found.' });
         res.json({ item: formatDoc(item) });
@@ -1545,14 +2031,43 @@ app.post('/api/inventory/:id/transactions', requireAuth, requireAnyRole('staff',
         if (!['received', 'used', 'adjustment'].includes(kind) || !Number.isFinite(quantity) || quantity <= 0 || typeof note !== 'string' || note.length > 300) {
             return res.status(400).json({ message: 'Choose a transaction type and enter a positive quantity.' });
         }
-        const item = await InventoryItem.findById(req.params.id);
-        if (!item) return res.status(404).json({ message: 'Inventory item not found.' });
-        const nextQuantity = kind === 'received' ? item.quantity + quantity : item.quantity - quantity;
-        if (nextQuantity < 0) return res.status(400).json({ message: 'That update would make stock negative.' });
-        item.quantity = nextQuantity;
-        item.updatedAt = new Date();
-        await item.save();
-        const transaction = await StockTransaction.create({ itemId: item._id, itemName: item.name, kind, quantity, note: note.trim(), actorId: req.user.userId });
+        if (!mongoose.isValidObjectId(req.params.id)) return res.status(404).json({ message: 'Inventory item not found.' });
+        const quantityChange = kind === 'received' ? quantity : -quantity;
+        const filter = { _id: req.params.id };
+        if (quantityChange < 0) filter.quantity = { $gte: quantity };
+        const item = await InventoryItem.findOneAndUpdate(
+            filter,
+            { $inc: { quantity: quantityChange }, $set: { updatedAt: new Date() } },
+            { returnDocument: 'after' }
+        );
+        if (!item) {
+            const exists = await InventoryItem.exists({ _id: req.params.id });
+            if (!exists) return res.status(404).json({ message: 'Inventory item not found.' });
+            return res.status(400).json({ message: 'That update would make stock negative.' });
+        }
+        let transaction;
+        try {
+            transaction = await StockTransaction.create({
+                itemId: item._id,
+                itemName: item.name,
+                kind,
+                quantity,
+                note: note.trim(),
+                actorId: req.user.userId
+            });
+        } catch (error) {
+            try {
+                const rollback = await InventoryItem.updateOne(
+                    { _id: item._id },
+                    { $inc: { quantity: -quantityChange }, $set: { updatedAt: new Date() } }
+                );
+                if (rollback.matchedCount !== 1) throw new Error('Inventory item disappeared during stock rollback.');
+            } catch (rollbackError) {
+                console.error('Stock transaction rollback failed:', rollbackError?.name || 'UnknownError');
+                return res.status(500).json({ message: 'Stock changed but its movement could not be recorded or rolled back. Contact a manager before retrying.' });
+            }
+            return next(error);
+        }
         res.status(201).json({ item: formatDoc(item), transaction: formatDoc(transaction) });
     } catch (error) { next(error); }
 });
@@ -1604,11 +2119,15 @@ app.get('/api/duties', requireAuth, requireAnyRole('staff', 'manager', 'admin'),
 app.post('/api/duties', requireAuth, requireAnyRole('manager', 'admin'), async (req, res, next) => {
     try {
         const { title, assigneeUserId, dueAt } = req.body;
-        const assignee = await User.findOne({ userId: assigneeUserId, type: 'staff' }).lean();
-        if (typeof title !== 'string' || !title.trim() || title.length > 160 || !assignee || (dueAt && Number.isNaN(Date.parse(dueAt)))) {
+        const assigneeId = typeof assigneeUserId === 'string' ? assigneeUserId.trim() : '';
+        const dueDateIsValid = dueAt === undefined || dueAt === null || dueAt === ''
+            || (typeof dueAt === 'string' && !Number.isNaN(Date.parse(dueAt)));
+        if (typeof title !== 'string' || !title.trim() || title.length > 160 || !assigneeId || !dueDateIsValid) {
             return res.status(400).json({ message: 'Provide a task, valid staff account, and optional due date.' });
         }
-        const duty = await StaffDuty.create({ title: title.trim(), assigneeUserId, dueAt: dueAt || undefined, createdBy: req.user.userId });
+        const assignee = await User.findOne({ userId: assigneeId, type: 'staff' }).lean();
+        if (!assignee) return res.status(400).json({ message: 'Provide a task, valid staff account, and optional due date.' });
+        const duty = await StaffDuty.create({ title: title.trim(), assigneeUserId: assignee.userId, dueAt: dueAt || undefined, createdBy: req.user.userId });
         res.status(201).json({ duty: formatDoc(duty) });
     } catch (error) { next(error); }
 });
@@ -1632,6 +2151,7 @@ app.patch('/api/duties/:id', requireAuth, requireAnyRole('staff', 'manager', 'ad
     try {
         const { status } = req.body;
         if (!['assigned', 'in_progress', 'completed'].includes(status)) return res.status(400).json({ message: 'Choose a valid task status.' });
+        if (!mongoose.isValidObjectId(req.params.id)) return res.status(404).json({ message: 'Task not found.' });
         const duty = await StaffDuty.findById(req.params.id);
         if (!duty) return res.status(404).json({ message: 'Task not found.' });
         if (req.user.type === 'staff' && duty.assigneeUserId !== req.user.userId) return res.status(403).json({ message: 'You can only update tasks assigned to you.' });
@@ -1675,7 +2195,7 @@ app.post('/api/purchase-orders', requireAuth, requireAnyRole('manager', 'admin')
         if (!supplier) return res.status(404).json({ message: 'Supplier not found.' });
         const validated = [];
         for (const row of items) {
-            if (!mongoose.isValidObjectId(row.itemId) || !Number.isFinite(row.quantity) || row.quantity <= 0 || !Number.isFinite(row.unitPrice) || row.unitPrice < 0 || row.unitPrice > 10000000) return res.status(400).json({ message: 'Each order line needs an item, positive quantity, and unit price from Rs. 0 to Rs. 10,000,000.' });
+            if (!row || typeof row !== 'object' || Array.isArray(row) || !mongoose.isValidObjectId(row.itemId) || !Number.isFinite(row.quantity) || row.quantity <= 0 || !Number.isFinite(row.unitPrice) || row.unitPrice < 0 || row.unitPrice > 10000000) return res.status(400).json({ message: 'Each order line needs an item, positive quantity, and unit price from Rs. 0 to Rs. 10,000,000.' });
             const item = await InventoryItem.findById(row.itemId).lean();
             if (!item) return res.status(404).json({ message: 'An inventory item was not found.' });
             validated.push({ itemId: item._id, itemName: item.name, quantity: row.quantity, unitPrice: row.unitPrice });
@@ -1686,23 +2206,85 @@ app.post('/api/purchase-orders', requireAuth, requireAnyRole('manager', 'admin')
 });
 
 app.patch('/api/purchase-orders/:id/receive', requireAuth, requireAnyRole('manager', 'admin'), async (req, res, next) => {
+    let claimedOrderId;
+    const appliedItems = [];
+    const transactionIds = [];
     try {
-        const order = await PurchaseOrder.findById(req.params.id);
-        if (!order) return res.status(404).json({ message: 'Purchase order not found.' });
-        if (order.status !== 'placed') return res.status(409).json({ message: 'Only placed purchase orders can be received.' });
-        for (const row of order.items) {
-            const item = await InventoryItem.findById(row.itemId);
-            if (!item) return res.status(409).json({ message: `${row.itemName} is no longer in inventory.` });
-            item.quantity += row.quantity;
-            item.updatedAt = new Date();
-            await item.save();
-            await StockTransaction.create({ itemId: item._id, itemName: item.name, kind: 'received', quantity: row.quantity, note: `Purchase order ${order.id}`, actorId: req.user.userId });
+        if (!mongoose.isValidObjectId(req.params.id)) return res.status(404).json({ message: 'Purchase order not found.' });
+        const pendingOrder = await PurchaseOrder.findById(req.params.id).lean();
+        if (!pendingOrder) return res.status(404).json({ message: 'Purchase order not found.' });
+        if (pendingOrder.status !== 'placed') return res.status(409).json({ message: 'Only placed purchase orders can be received.' });
+        const itemIds = [...new Set(pendingOrder.items.map(row => String(row.itemId)))];
+        const inventoryItems = await InventoryItem.find({ _id: { $in: itemIds } }).lean();
+        const inventoryById = new Map(inventoryItems.map(item => [String(item._id), item]));
+        for (const row of pendingOrder.items) {
+            if (!inventoryById.has(String(row.itemId))) {
+                return res.status(409).json({ message: `${row.itemName} is no longer in inventory.` });
+            }
         }
-        order.status = 'received';
-        order.receivedAt = new Date();
-        await order.save();
-        res.json({ order: formatDoc(order) });
-    } catch (error) { next(error); }
+
+        const order = await PurchaseOrder.findOneAndUpdate(
+            { _id: req.params.id, status: 'placed' },
+            { $set: { status: 'receiving' } },
+            { returnDocument: 'after' }
+        );
+        if (!order) return res.status(409).json({ message: 'This purchase order is already being received.' });
+        claimedOrderId = order._id;
+
+        for (const row of order.items) {
+            const item = inventoryById.get(String(row.itemId));
+            const updatedItem = await InventoryItem.findByIdAndUpdate(
+                item._id,
+                { $inc: { quantity: row.quantity }, $set: { updatedAt: new Date() } },
+                { returnDocument: 'after' }
+            );
+            if (!updatedItem) throw new Error(`Inventory item ${row.itemName} disappeared during receipt.`);
+            appliedItems.push({ itemId: updatedItem._id, quantity: row.quantity });
+            const transaction = await StockTransaction.create({
+                itemId: updatedItem._id,
+                itemName: updatedItem.name,
+                kind: 'received',
+                quantity: row.quantity,
+                note: `Purchase order ${order.id}`,
+                actorId: req.user.userId
+            });
+            transactionIds.push(transaction._id);
+        }
+        const receivedOrder = await PurchaseOrder.findOneAndUpdate(
+            { _id: order._id, status: 'receiving' },
+            { $set: { status: 'received', receivedAt: new Date() } },
+            { returnDocument: 'after' }
+        );
+        if (!receivedOrder) throw new Error('Purchase order receipt state changed unexpectedly.');
+        claimedOrderId = undefined;
+        res.json({ order: formatDoc(receivedOrder) });
+    } catch (error) {
+        if (claimedOrderId) {
+            const rollbackOperations = [
+                ...appliedItems.map(row => InventoryItem.updateOne(
+                    { _id: row.itemId },
+                    { $inc: { quantity: -row.quantity }, $set: { updatedAt: new Date() } }
+                )),
+                ...(transactionIds.length ? [StockTransaction.deleteMany({ _id: { $in: transactionIds } })] : []),
+                PurchaseOrder.updateOne(
+                    { _id: claimedOrderId, status: 'receiving' },
+                    { $set: { status: 'placed' }, $unset: { receivedAt: 1 } }
+                )
+            ];
+            const rollbackResults = await Promise.allSettled(rollbackOperations);
+            const rollbackFailed = rollbackResults.some((result, index) => {
+                if (result.status !== 'fulfilled' || result.value.acknowledged === false) return true;
+                if (index < appliedItems.length) return result.value.matchedCount !== 1;
+                if (transactionIds.length && index === appliedItems.length) return false;
+                return result.value.matchedCount !== 1;
+            });
+            if (rollbackFailed) {
+                console.error('Purchase order receipt rollback was incomplete:', error?.name || 'UnknownError');
+                return res.status(500).json({ message: 'Receipt failed and stock rollback was incomplete. Contact an administrator before retrying.' });
+            }
+        }
+        next(error);
+    }
 });
 
 app.get('/api/reports/forecast', requireAuth, requireAnyRole('staff', 'manager', 'admin'), async (req, res, next) => {
@@ -1903,7 +2485,7 @@ app.get('/api/reports/waste.csv', requireAuth, requireAnyRole('manager', 'admin'
 app.get('/api/reports/fees.csv', requireAuth, requireRole('admin'), async (req, res, next) => {
     try {
         const month = req.query.month || currentMonthKey();
-        if (!/^\d{4}-\d{2}$/.test(month)) return res.status(400).json({ message: 'Use a month in YYYY-MM format.' });
+        if (!isValidMonthKey(month)) return res.status(400).json({ message: 'Use a valid month in YYYY-MM format.' });
         const rows = await Payment.find({ month }).sort({ userId: 1 }).lean();
         sendCsv(res, `messmate-fees-${month}.csv`, [['month', 'studentId', 'amount', 'currency', 'status', 'provider', 'createdAt', 'paidAt'], ...rows.map(row => [row.month, row.userId, row.amount, row.currency, row.status, row.provider, row.createdAt?.toISOString(), row.paidAt?.toISOString()])]);
     } catch (error) { next(error); }
@@ -1925,7 +2507,7 @@ app.post('/api/users', requireAuth, requireRole('admin'), async (req, res, next)
     try {
         const { userId, password, type } = req.body;
         if (typeof userId !== 'string' || !/^[A-Za-z0-9_-]{3,32}$/.test(userId) || !['student', 'staff', 'manager', 'admin'].includes(type)) {
-            return res.status(400).json({ message: 'Use a 3ΓÇô32 character ID and a valid role.' });
+            return res.status(400).json({ message: 'Use a 3–32 character ID and a valid role.' });
         }
         const passwordError = passwordPolicyError(password);
         if (passwordError) return res.status(400).json({ message: passwordError });
@@ -2071,6 +2653,23 @@ function receiptHtmlEscape(value) {
     return String(value ?? '').replace(/[&<>"']/g, character => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#039;' }[character]));
 }
 
+app.post('/api/payments/:paymentId/receipt/email', paymentRateLimiter, requireAuth, requireRole('student'), async (req, res, next) => {
+    try {
+        if (!mongoose.isValidObjectId(req.params.paymentId)) return res.status(404).json({ message: 'Receipt not found.' });
+        const payment = await Payment.findOne({
+            _id: req.params.paymentId,
+            userId: req.user.userId,
+            status: 'paid'
+        }).lean();
+        if (!payment) return res.status(404).json({ message: 'Receipt not found.' });
+        const emailSent = await sendPaymentReceiptEmail(payment);
+        if (!emailSent) return res.status(503).json({ message: 'The receipt email could not be sent. Check the email address and SMTP settings, then retry.' });
+        res.json({ emailSent: true });
+    } catch (error) {
+        next(error);
+    }
+});
+
 app.get('/api/payments/:paymentId/receipt', requireAuth, requireRole('student'), async (req, res, next) => {
     try {
         if (!mongoose.isValidObjectId(req.params.paymentId)) return res.status(404).send('Receipt not found.');
@@ -2086,8 +2685,8 @@ app.get('/api/payments/:paymentId/receipt', requireAuth, requireRole('student'),
             ['Paid at', payment.paidAt ? new Date(payment.paidAt).toLocaleString() : 'Date unavailable']
         ];
         const receiptNote = payment.provider === 'demo' || payment.provider === 'wallet' ? 'Academic demo receipt. No money was transferred.' : 'Payment verified by MessMate.';
-        const content = `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>MessMate receipt ┬╖ ${receiptHtmlEscape(payment.month)}</title><style>body{font:16px/1.5 system-ui,sans-serif;color:#20352b;background:#f3f7f4;margin:0;padding:2rem}.receipt{max-width:680px;margin:2rem auto;background:#fff;padding:2rem;border:1px solid #dce6df;border-radius:16px}.brand{color:#176146;font-size:1.4rem;font-weight:750}h1{margin:.4rem 0 1.5rem}table{width:100%;border-collapse:collapse}th,td{text-align:left;padding:.8rem .4rem;border-bottom:1px solid #e3ebe5}th{width:38%;color:#58695f}.note{margin-top:1.2rem;color:#596b61;font-size:.9rem}button{margin-top:1.5rem;padding:.8rem 1rem;border:0;border-radius:9px;background:#176146;color:white;font:inherit;font-weight:700;cursor:pointer}@media print{body{background:#fff;padding:0}.receipt{margin:0 auto;border:0;box-shadow:none}button{display:none}}</style></head><body><main class="receipt"><div class="brand">MessMate</div><h1>Mess fee receipt</h1><table><tbody>${rows.map(([label, value]) => `<tr><th scope="row">${receiptHtmlEscape(label)}</th><td>${receiptHtmlEscape(value)}</td></tr>`).join('')}</tbody></table><p class="note">${receiptNote}</p><button type="button" onclick="window.print()">Print / save as PDF</button></main></body></html>`;
-        res.set('Content-Security-Policy', "default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; base-uri 'none'; form-action 'none'");
+        const content = `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>MessMate receipt · ${receiptHtmlEscape(payment.month)}</title><link rel="stylesheet" href="/css/payment-receipt.css"><script defer src="/js/payment-receipt.js"></script></head><body><main class="receipt"><div class="brand">MessMate</div><h1>Mess fee receipt</h1><table><tbody>${rows.map(([label, value]) => `<tr><th scope="row">${receiptHtmlEscape(label)}</th><td>${receiptHtmlEscape(value)}</td></tr>`).join('')}</tbody></table><p class="note">${receiptNote}</p><button type="button" data-print-receipt>Print / save as PDF</button></main></body></html>`;
+        res.set('Content-Security-Policy', "default-src 'none'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'; object-src 'none'; script-src 'self'; script-src-attr 'none'; style-src 'self'; style-src-attr 'none'");
         res.set('X-Content-Type-Options', 'nosniff');
         res.type('html').send(content);
     } catch (error) { next(error); }
@@ -2222,7 +2821,12 @@ app.post('/api/payments/verify', paymentRateLimiter, requireAuth, requireRole('s
         payment.paidAt = new Date();
         await payment.save();
 
-        res.json({ bill: paymentBill(formatDoc(payment), req.user.userId) });
+        const receiptEmailSent = await sendPaymentReceiptEmail(payment);
+        res.json({
+            bill: paymentBill(formatDoc(payment), req.user.userId),
+            receiptEmailSent,
+            emailNotice: receiptEmailSent ? '' : 'Payment completed, but the receipt email could not be sent. You can retry from payment history.'
+        });
     } catch (error) {
         next(error);
     }
@@ -2246,7 +2850,7 @@ app.post('/api/payments/wallet', paymentRateLimiter, requireAuth, requireRole('s
             { $inc: { walletBalance: -payment.amount } },
             { returnDocument: 'after' }
         ).lean();
-        if (!user) return res.status(409).json({ message: 'Your wallet balance is too low to pay this monthΓÇÖs fee.' });
+        if (!user) return res.status(409).json({ message: 'Your wallet balance is too low to pay this month’s fee.' });
         debitedBalance = user.walletBalance;
         debitedAmount = payment.amount;
 
@@ -2270,7 +2874,8 @@ app.post('/api/payments/wallet', paymentRateLimiter, requireAuth, requireRole('s
         if (!paid) {
             await WalletTransaction.deleteOne({ _id: transactionId });
             transactionId = null;
-            await User.updateOne({ userId: req.user.userId }, { $inc: { walletBalance: payment.amount } });
+            const refund = await User.updateOne({ userId: req.user.userId }, { $inc: { walletBalance: payment.amount } });
+            if (refund.matchedCount !== 1) throw new Error('Wallet payment refund did not match a user account.');
             debitedBalance = undefined;
             debitedAmount = undefined;
             const currentPayment = await Payment.findById(payment._id).lean();
@@ -2280,17 +2885,46 @@ app.post('/api/payments/wallet', paymentRateLimiter, requireAuth, requireRole('s
         debitedBalance = undefined;
         debitedAmount = undefined;
         transactionId = null;
-        res.json({ bill: paymentBill(paid, req.user.userId), walletBalance: user.walletBalance });
+        const receiptEmailSent = await sendPaymentReceiptEmail(paid);
+        res.json({
+            bill: paymentBill(paid, req.user.userId),
+            walletBalance: user.walletBalance,
+            receiptEmailSent,
+            emailNotice: receiptEmailSent ? '' : 'Payment completed, but the receipt email could not be sent. You can retry from payment history.'
+        });
     } catch (error) {
-        if (transactionId) await WalletTransaction.deleteOne({ _id: transactionId }).catch(() => {});
-        if (Number.isFinite(debitedBalance) && Number.isFinite(debitedAmount)) await User.updateOne({ userId: req.user.userId }, { $inc: { walletBalance: debitedAmount } }).catch(() => {});
+        const rollbackErrors = [];
+        if (transactionId) {
+            try {
+                await WalletTransaction.deleteOne({ _id: transactionId });
+            } catch (rollbackError) {
+                rollbackErrors.push(rollbackError);
+            }
+        }
+        if (Number.isFinite(debitedBalance) && Number.isFinite(debitedAmount)) {
+            try {
+                const refund = await User.updateOne(
+                    { userId: req.user.userId },
+                    { $inc: { walletBalance: debitedAmount } }
+                );
+                if (refund.matchedCount !== 1) throw new Error('Wallet payment refund did not match a user account.');
+            } catch (rollbackError) {
+                rollbackErrors.push(rollbackError);
+            }
+        }
+        if (rollbackErrors.length) {
+            console.error('Wallet payment rollback failed:', rollbackErrors);
+            return res.status(500).json({ message: 'Payment failed and the wallet could not be fully restored. Contact an administrator before retrying.' });
+        }
         next(error);
     }
 });
 
 app.get('/api/payments/admin', requireAuth, requireRole('admin'), async (req, res, next) => {
     try {
-        res.json(await paymentAdminSummary(req.query.month || currentMonthKey()));
+        const month = req.query.month || currentMonthKey();
+        if (!isValidMonthKey(month)) return res.status(400).json({ message: 'Use a valid month in YYYY-MM format.' });
+        res.json(await paymentAdminSummary(month));
     } catch (error) {
         next(error);
     }

@@ -17,7 +17,7 @@ Academic year: 2026
 We thank Chitkara University, Himachal Pradesh, and the Department of Computer Science and Engineering for the academic environment and resources that supported MessMate. We are grateful to our faculty mentors and project guide for their direction and feedback. We also acknowledge the coordinated contributions of Aakash Rana, Aditya Antwal and Anubhav in planning, implementing and documenting the system.
 
 # Abstract
-MessMate is a web-based platform for coordinating student meal planning and the daily work of an institutional mess. It brings menus, date-bounded bookings, attendance records, feedback, complaint tracking, inventory, supplier and purchase records, waste logging, staff duties, fee records and operational reports into one role-based application. Separate dashboards serve students, staff, managers and administrators. The browser interface uses HTML, CSS and JavaScript; the server uses Node.js and Express; MongoDB with Mongoose stores application records.
+MessMate is a web-based platform for coordinating student meal planning and the daily work of an institutional mess. It brings menus, date-bounded bookings, attendance records, feedback, complaint tracking, inventory, supplier and purchase records, waste logging, staff duties, fee records and operational reports into one role-based application. Separate dashboards serve students, staff, managers and administrators. The browser interface uses HTML, CSS and JavaScript and offers user-selectable light and dark themes; the server uses Node.js and Express; MongoDB with Mongoose stores application records.
 
 This report documents the problem, objectives, requirements, architecture, workflows, implementation, verification evidence and deployment considerations. The delivered prototype includes date-bound, server-signed meal passes that staff can scan only on the booked date, with booking-checked manual check-in as a fallback. Its simulated UPI/card checkout accepts sample-only values and records no payment credentials or real transfer; administrator-recorded wallet credits can also settle fees inside the demo ledger but are not stored value. Announcements support in-app read status and optional browser push; push delivery requires VAPID configuration and user opt-in. Waste estimates use staff-entered emission factors and sources. Production configuration and target-environment verification remain necessary before institutional use.
 
@@ -50,6 +50,7 @@ Manual processes make it difficult to estimate meal demand, keep inventory recor
 - Support staff check-ins tied to active bookings and prevent duplicates.
 - Track stock, suppliers, purchasing, staff duties, complaints and measured waste.
 - Provide scoped search, operational summaries and downloadable CSV reports.
+- Let users switch between light and dark appearance across the public pages and dashboards.
 - Use booking and observed attendance history for a transparent demand estimate.
 - Record account, session and write activity using server-enforced access controls.
 
@@ -100,13 +101,14 @@ The project contribution is operational integration rather than one isolated fea
 | FR10 | Reports and search | Role-scoped search, filters and CSV exports are available for supported records. |
 | FR11 | Notices and duties | Staff or managers publish in-app notices and maintain duties; opt-in browser push is available with VAPID configuration. |
 | FR12 | Administration | Admins provision accounts, assign roles, reset passwords and review activity. |
+| FR13 | Theme preference | Users can switch light/dark appearance; signed-in choices are saved to the account and synced across browsers, with a browser-local fallback for signed-out users. |
 
 ## 3.3 Non-functional requirements
 | Quality | Requirement / implementation note |
 |---|---|
-| Security | Salted scrypt password hashes; hashed session tokens in storage; HTTP-only, SameSite=Strict cookies; request limits on auth and payment routes. |
+| Security | Salted scrypt password hashes; hashed session tokens in storage; HTTP-only, SameSite=Strict cookies; MongoDB-backed shared rate limits; enforced CSP without inline handlers or style attributes. |
 | Authorization | Protected operations enforce roles on the server; public registration always creates a student account. |
-| Usability | Role dashboards and layouts adapt to desktop, tablet and mobile widths. |
+| Usability | Role dashboards and layouts adapt to desktop, tablet and mobile widths; an accessible theme control lets users choose light or dark appearance. |
 | Maintainability | Pages, stylesheets and client controllers are split by role and concern. |
 | Reliability | Persistent flows require MongoDB; there is no in-memory fallback. |
 | Privacy | Search and reports are role-scoped; activity logs cover successful sign-ins and authenticated writes. |
@@ -136,7 +138,8 @@ The supplied PROJECT_STATUS.md records implementation across principal workflows
 | Inventory, purchasing and duties | Implemented for manager workflows. |
 | Waste, forecasting, reports and search | Implemented with recorded-data limits and CSV exports. |
 | Wallet and fees | Fee history, receipts, sample-only simulated UPI/card checkout, and demo-ledger fee settlement from administrator-recorded credits; no payment credentials or stored value. |
-| Production deployment and hardware | Core app runs locally; production secrets, HTTPS, shared rate limiting, provider services and target-device camera flow remain to be configured or verified. |
+| Appearance and support | Shared chatbot and light/dark theme are available across public pages and role dashboards; signed-in theme choice is saved to the account. |
+| Production deployment and hardware | Core app runs locally; production secrets, HTTPS, provider services and target-device camera flow remain to be configured or verified. |
 
 # 5. System Design
 ## 5.1 Architecture
@@ -212,11 +215,14 @@ Administrators record student credits; students review balance and ledger histor
 ## 6.8 Notices, duties, search and reports
 Staff and managers publish in-app announcements; students can mark them read. With stable VAPID keys and explicit browser opt-in, new announcements can also be sent as browser push notifications. Managers assign duties and update completion. Role-scoped search, filtered reports and CSV exports cover supported records; primary and secondary sorting and visible bulk updates are available for operational lists.
 
+## 6.9 Appearance themes
+Users can switch between light and dark appearance using the persistent theme control on the public landing page, sign-up page, role dashboards and offline page. Until a user makes a choice, the interface follows the browser's system color preference. Signed-in users' choices are saved to their account and restored across browsers; a browser-local preference is retained for signed-out use.
+
 # 7. Implementation
 ## 7.1 Technology stack
 | Area | Technology / approach |
 |---|---|
-| Frontend | HTML5, CSS3, modular vanilla JavaScript, responsive layouts, charts and browser-camera QR scanning. |
+| Frontend | HTML5, CSS3, modular vanilla JavaScript, responsive layouts, persistent light/dark theme preference, charts and browser-camera QR scanning. |
 | Backend | Node.js 20.19+ and Express.js 4 REST-style JSON routes. |
 | Database | MongoDB via Mongoose; persisted flows require a reachable database. |
 | Authentication | Salted scrypt hashes, hashed opaque session tokens and HTTP-only cookies; auth and payment endpoints have request limits. |
@@ -235,6 +241,7 @@ Staff and managers publish in-app announcements; students can mark them read. Wi
 | manager-dashboard.html | Inventory, suppliers, purchasing, duties, waste, forecasts and reports. |
 | admin-dashboard.html | Account, role, password reset, fee and wallet records, and activity reporting. |
 | service-worker.js / js/push-notifications.js | Optional browser push subscription and notification handling. |
+| js/theme.js / css/theme.css | System-aware, user-selectable light/dark appearance with account persistence and a browser-local fallback. |
 | css/ and js/ | Shared and role-specific styling and client controllers. |
 
 ## 7.3 Configuration and seed data
@@ -244,7 +251,9 @@ The project documents PORT, MONGODB_URI, DEMO_ACCOUNT_PASSWORD, meal cutoffs, mo
 ## 8.1 Verification evidence
 The supplied PROJECT_STATUS.md records earlier local MongoDB checks for authentication and logout, bookings/cutoffs, recurring and date-specific menu precedence, complaints, announcements, duplicate check-in prevention, inventory and purchase receiving, waste, duties, filtered reports/CSV, role denial and legacy password migration. Receipt authorization was checked against an isolated database. Registration was exercised with a role-escalation attempt and remained student-only.
 
-The current `npm test` suite checks readiness, authentication, password policy, malformed JSON and unknown-route behavior; demo-only late booking and the date window; signed QR pass generation for future bookings, early-scan rejection and duplicate prevention; complaint-image delivery; wallet fee settlement; and repeat Razorpay-free simulated checkout. These are local HTTP integration checks; they do not verify the browser camera on target devices, live Web Push, Razorpay sandbox transactions, production HTTPS, or deployment rate-limit configuration. Booking cutoffs and QR eligibility use the configured campus timezone on both client and server. Bulk update, purchase-expense export and revised forecast paths still need broader end-to-end verification.
+The current `npm test` suite checks readiness, authentication, password policy, malformed JSON and unknown-route behavior; enforced CSP headers and static-page markup; account theme preference validation and persistence; MongoDB-backed shared rate-limit counters; local support-chat fallback without Gemini; demo-only late booking and the date window; signed QR pass generation for future bookings, early-scan rejection and duplicate prevention; complaint-image delivery; wallet fee settlement; and repeat Razorpay-free simulated checkout. These are local HTTP integration checks; they do not verify the browser camera on target devices, live Web Push, Gemini AI responses, Razorpay sandbox transactions or production HTTPS. Booking cutoffs and QR eligibility use the configured campus timezone on both client and server. Bulk update, purchase-expense export and revised forecast paths still need broader end-to-end verification.
+
+Manual browser checks confirmed that the theme control persists to the signed-in account across reload, and that the landing page, student dashboard and printable receipt work under the enforced CSP. These checks complement the automated backend suite and are not represented as automated UI tests.
 
 Deployment includes Docker Compose persistent MongoDB storage, backup tooling, production environment verification, `/api/health` and `/api/ready`. The npm and pnpm lockfiles are synchronized, and both dependency audits report zero known vulnerabilities.
 
@@ -268,6 +277,7 @@ Deployment includes Docker Compose persistent MongoDB storage, backup tooling, p
 | TC15 | Complaint photo | Attachment is stored and served through the authorized image route without caching. |
 | TC16 | Wallet fee settlement | A sufficient demo credit settles the fee once; retry does not debit twice. |
 | TC17 | Demo checkout | Sample-only UPI/card choices verify when Razorpay is not configured, record only the selected demo method, and clearly identify the transaction as simulated. |
+| TC18 | Theme preference | Light/dark toggle changes the page appearance; a selected preference persists across page navigation and reload in the same browser. |
 
 ## 8.3 Interpretation
 Recorded checks support core workflow and access-control behavior in a local demonstration environment. They do not establish production performance, availability, security certification or measured waste reduction. Campus-timezone booking cutoffs, QR server validation, complaint-image delivery, wallet settlement and local simulated checkout have automated HTTP coverage; browser-camera usability, VAPID delivery, Razorpay transactions and live deployment controls need separate verification.
@@ -298,7 +308,7 @@ Recorded checks support core workflow and access-control behavior in a local dem
 | ALLOW_DEMO_PAYMENTS / MESSMATE_DEMO_MODE / ALLOW_LATE_BOOKINGS | Demo checkout and late bookings | Enabled only locally or on the separate simulated academic-demo service; the live-payment service rejects simulated payments and late bookings. Demo payments use sample-only inputs and do not transfer money. |
 
 ## 9.3 Demo and upgrade notes
-Seeded accounts are for classroom use. Student IDs are format-checked, not verified against a university directory. Before upgrading an existing database, stop the app and make a backup. Follow the README upgrade procedure and keep the backup until login, bookings, menus and reports are checked.
+Seeded accounts are for classroom use. Student IDs are format-checked, not verified against a university directory. Users can select **Dark mode** or **Light mode** from the theme control at the lower-left of the page. The default follows the browser's system preference; signed-in theme choices are saved to the account and restored across browsers. Before upgrading an existing database, stop the app and make a backup. Follow the README upgrade procedure and keep the backup until login, bookings, menus and reports are checked.
 
 # 10. Limitations and Future Work
 ## 10.1 Current limitations
@@ -311,7 +321,7 @@ Seeded accounts are for classroom use. Student IDs are format-checked, not verif
 - CO2e estimates require a staff-entered factor/source; no automatic factor database or avoided-emissions calculation exists.
 - Demand estimates use a 28-day same-weekday history with greater weight on recent bookings and observed check-in ratios when available; otherwise the interface shows a booking-only fallback.
 - MongoDB is required; the app has no in-memory persistence fallback.
-- Production HTTPS, managed secrets, database restrictions, a shared rate-limit store, backups and target-environment checks remain necessary. Browser-camera usability, external payment and push delivery, bulk updates, purchase-expense export and revised forecast behavior still need broader end-to-end verification.
+- Production HTTPS, managed secrets, database restrictions, backups and target-environment checks remain necessary. Rate limits use MongoDB-backed shared counters, and the enforced CSP blocks inline handlers and style attributes. Browser-camera usability, external payment and push delivery, bulk updates, purchase-expense export and revised forecast behavior still need broader end-to-end verification.
 
 ## 10.2 Future work
 - Connect verified campus identity provisioning.
@@ -323,7 +333,7 @@ Seeded accounts are for classroom use. Student IDs are format-checked, not verif
 - Run deployment-specific security, accessibility, cross-browser, load and recovery checks.
 
 # 11. Conclusion
-MessMate brings student meal planning and mess operations into one role-based web application. The implementation includes four-meal menus, cutoff-controlled bookings, signed QR and manual check-in, ratings and photo complaints, inventory and priced purchasing, duties, sourced waste estimates, forecasts, announcements, role-scoped reports, CSV exports, fee receipts and demo-ledger fee settlement. Browser push and Razorpay are optional integrations. The core application is suitable for a controlled institutional pilot after a target-environment security review, but external payment, push delivery, browser-camera hardware and physical handheld scanning still require real-device or provider verification.
+MessMate brings student meal planning and mess operations into one role-based web application. The implementation includes four-meal menus, cutoff-controlled bookings, signed QR and manual check-in, ratings and photo complaints, inventory and priced purchasing, duties, sourced waste estimates, forecasts, announcements, role-scoped reports, CSV exports, fee receipts, demo-ledger fee settlement and user-selectable light/dark themes. Browser push and Razorpay are optional integrations. The core application is suitable for a controlled institutional pilot after a target-environment security review, but external payment, push delivery, browser-camera hardware and physical handheld scanning still require real-device or provider verification.
 
 # References
 1. Sharma, A., & Verma, R. (2019). Challenges in Hostel Administration and Mess Operations in Higher Education Institutions. Journal of Campus Administration & Technology, 12(2), 45–58. Reference as listed in supplied academic materials.

@@ -82,10 +82,10 @@ async function loadUsers() {
         const { users } = await api(`/api/users?type=${encodeURIComponent(role)}`);
         container.innerHTML = users.length ? users.map(user => `
             <div class="account-row"><strong>${escapeHtml(user.userId)}</strong><span>${escapeHtml(user.type)}</span>
-                <select aria-label="Role for ${escapeHtml(user.userId)}" onchange="changeAccountRole('${encodeURIComponent(user.userId)}', this.value)">
+                <select aria-label="Role for ${escapeHtml(user.userId)}" ${cspActionAttributes('change', 'changeAccountRole', [encodeURIComponent(user.userId), { type: 'value' }])}>
                     ${['student', 'staff', 'manager', 'admin'].map(type => `<option value="${type}" ${user.type === type ? 'selected' : ''}>${type === 'admin' ? 'Administrator' : type === 'manager' ? 'Mess Manager' : type === 'staff' ? 'Mess Staff' : 'Student'}</option>`).join('')}
                 </select>
-                ${user.type === 'student' ? `<div class="wallet-admin-tools"><small>Wallet balance · ${formatCurrency(user.walletBalance || 0)}</small><input id="walletAmount-${encodeURIComponent(user.userId)}" type="number" min="0.01" max="100000" step="0.01" placeholder="Credit amount"><input id="walletNote-${encodeURIComponent(user.userId)}" maxlength="200" placeholder="Deposit/adjustment note"><button type="button" onclick="creditStudentWallet('${encodeURIComponent(user.userId)}')">Record credit</button></div>` : ''}
+                ${user.type === 'student' ? `<div class="wallet-admin-tools"><small>Wallet balance · ${formatCurrency(user.walletBalance || 0)}</small><input id="walletAmount-${encodeURIComponent(user.userId)}" type="number" min="0.01" max="100000" step="0.01" placeholder="Credit amount"><input id="walletNote-${encodeURIComponent(user.userId)}" maxlength="200" placeholder="Deposit/adjustment note"><button type="button" ${cspActionAttributes('click', 'creditStudentWallet', [encodeURIComponent(user.userId)])}>Record credit</button></div>` : ''}
             </div>`).join('') : '<p class="no-data">No accounts match this role.</p>';
     } catch (error) { container.textContent = error.message; }
 }
@@ -179,8 +179,8 @@ function switchTab(tab) {
         btn.classList.toggle('active', btn.textContent.toLowerCase().includes(tab));
     });
 
-    document.getElementById('reviewsTab').style.display = tab === 'reviews' ? 'block' : 'none';
-    document.getElementById('complaintsTab').style.display = tab === 'complaints' ? 'block' : 'none';
+    document.getElementById('reviewsTab').hidden = tab !== 'reviews';
+    document.getElementById('complaintsTab').hidden = tab !== 'complaints';
 }
 
 async function loadFeedback() {
@@ -290,6 +290,11 @@ function displayReviews(reviews) {
             </div>
             <p class="feedback-content-text">${escapeHtml(review.comment)}</p>
             <p class="feedback-time">${formatDateTime(review.timestamp)}</p>
+            ${review.response ? `<p class="complaint-response"><strong>Current reply:</strong><br>${escapeHtml(review.response)}</p>` : ''}
+            <label for="admin-review-reply-${review.id}">Reply to feedback by email</label>
+            <textarea id="admin-review-reply-${review.id}" maxlength="2000" rows="3">${escapeHtml(review.response || '')}</textarea>
+            <button type="button" class="action-btn" ${cspActionAttributes('click', 'replyToReview', [review.id])}>Save and email reply</button>
+            <small id="admin-review-reply-status-${review.id}" aria-live="polite"></small>
         </div>
     `).join('');
 }
@@ -332,10 +337,15 @@ function displayComplaints(complaints) {
             <p class="feedback-content-text">${escapeHtml(complaint.description)}</p>
             <p class="feedback-time">${formatDateTime(complaint.timestamp)}</p>
             ${complaint.hasAttachment ? `<p><a href="/api/complaints/${encodeURIComponent(complaint.id)}/image" target="_blank" rel="noopener">View attached photo</a></p>` : ''}
+            ${complaint.response ? `<p class="complaint-response"><strong>Current reply:</strong><br>${escapeHtml(complaint.response)}</p>` : ''}
+            <label for="admin-complaint-reply-${complaint.id}">Reply to student by email</label>
+            <textarea id="admin-complaint-reply-${complaint.id}" maxlength="2000" rows="3">${escapeHtml(complaint.response || '')}</textarea>
+            <button type="button" class="action-btn" ${cspActionAttributes('click', 'replyToComplaint', [complaint.id])}>Save and email reply</button>
+            <small id="admin-complaint-reply-status-${complaint.id}" aria-live="polite"></small>
             ${complaint.status === 'pending' ? `
                 <div class="complaint-actions">
-                    <button class="action-btn view-btn" onclick="viewComplaint('${complaint.id}')">View Details</button>
-                    <button class="action-btn resolve-btn" onclick="quickResolve('${complaint.id}')">Mark Resolved</button>
+                    <button class="action-btn view-btn" ${cspActionAttributes('click', 'viewComplaint', [complaint.id])}>View Details</button>
+                    <button class="action-btn resolve-btn" ${cspActionAttributes('click', 'quickResolve', [complaint.id])}>Mark Resolved</button>
                 </div>
             ` : ''}
         </div>
@@ -374,9 +384,53 @@ function viewComplaint(id) {
                 <span class="complaint-status ${complaint.status}">${complaint.status.toUpperCase()}</span>
             </div>
         </div>
+        <div class="detail-row">
+            <div class="detail-label">Reply to student by email:</div>
+            <div class="detail-value">
+                <textarea id="admin-modal-complaint-reply" maxlength="2000" rows="4">${escapeHtml(complaint.response || '')}</textarea>
+                <button type="button" class="action-btn" ${cspActionAttributes('click', 'replyToComplaint', [complaint.id])}>Save and email reply</button>
+                <small id="admin-modal-complaint-reply-status" aria-live="polite"></small>
+            </div>
+        </div>
     `;
 
-    document.getElementById('complaintModal').style.display = 'block';
+    document.getElementById('complaintModal').classList.add('is-visible');
+}
+
+async function replyToReview(id) {
+    const response = document.getElementById(`admin-review-reply-${id}`).value;
+    const status = document.getElementById(`admin-review-reply-status-${id}`);
+    status.textContent = 'Saving reply and sending email…';
+    try {
+        const result = await api(`/api/reviews/${encodeURIComponent(id)}/reply`, {
+            method: 'POST',
+            body: JSON.stringify({ response })
+        });
+        status.textContent = result.emailNotice || 'Reply saved and emailed to the student.';
+    } catch (error) {
+        status.textContent = error.message;
+    }
+}
+
+async function replyToComplaint(id) {
+    const modalReply = document.getElementById('admin-modal-complaint-reply');
+    const useModal = currentComplaintId === id && modalReply;
+    const response = useModal
+        ? modalReply.value
+        : document.getElementById(`admin-complaint-reply-${id}`).value;
+    const status = useModal
+        ? document.getElementById('admin-modal-complaint-reply-status')
+        : document.getElementById(`admin-complaint-reply-status-${id}`);
+    status.textContent = 'Saving reply and sending email…';
+    try {
+        const result = await api(`/api/complaints/${encodeURIComponent(id)}/reply`, {
+            method: 'POST',
+            body: JSON.stringify({ response })
+        });
+        status.textContent = result.emailNotice || 'Reply saved and emailed to the student.';
+    } catch (error) {
+        status.textContent = error.message;
+    }
 }
 
 function quickResolve(id) {
@@ -398,16 +452,14 @@ async function resolveComplaint() {
 }
 
 function closeModal() {
-    document.getElementById('complaintModal').style.display = 'none';
+    document.getElementById('complaintModal').classList.remove('is-visible');
     currentComplaintId = null;
 }
 
-window.onclick = function(event) {
+document.addEventListener('click', event => {
     const modal = document.getElementById('complaintModal');
-    if (event.target === modal) {
-        closeModal();
-    }
-};
+    if (event.target === modal) closeModal();
+});
 
 async function loadAttendanceSummary() {
     const container = document.getElementById('attendanceSummary');

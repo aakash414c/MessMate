@@ -90,13 +90,17 @@ async function loadStaffComplaints() {
         const { complaints } = await api('/api/complaints');
         const container = document.getElementById('staffComplaints');
         container.innerHTML = complaints.length ? complaints.map(item => `
-            <article class="notice-item"><strong>${escapeHtml(item.subject)}</strong><p>${escapeHtml(item.description)}</p><small>Student ${escapeHtml(item.userId)} · ${item.status === 'in_progress' ? 'In Progress' : capitalize(item.status)}</small>${item.hasAttachment ? `<p><a href="/api/complaints/${encodeURIComponent(item.id)}/image" target="_blank" rel="noopener">View attached photo</a></p>` : ''}
+            <article class="notice-item"><strong>${escapeHtml(item.subject)}</strong><p>${escapeHtml(item.description)}</p><small>Student ${escapeHtml(item.userId)} · ${item.status === 'in_progress' ? 'In Progress' : capitalize(item.status)}</small>${item.hasAttachment ? `<p><a href="/api/complaints/${encodeURIComponent(item.id)}/image" target="_blank" rel="noopener">View attached photo</a></p>` : ''}${item.response ? `<p class="complaint-response"><strong>Current reply:</strong><br>${escapeHtml(item.response)}</p>` : ''}
                 <label for="complaint-${item.id}">Status</label>
-                <select id="complaint-${item.id}" onchange="updateComplaintStatus('${item.id}', this.value)">
+                <select id="complaint-${item.id}" ${cspActionAttributes('change', 'updateComplaintStatus', [item.id, { type: 'value' }])}>
                     <option value="pending" ${item.status === 'pending' ? 'selected' : ''}>Pending</option>
                     <option value="in_progress" ${item.status === 'in_progress' ? 'selected' : ''}>In Progress</option>
                     <option value="resolved" ${item.status === 'resolved' ? 'selected' : ''}>Resolved</option>
                 </select>
+                <label for="complaint-reply-${item.id}">Reply to student by email</label>
+                <textarea id="complaint-reply-${item.id}" maxlength="2000" rows="3">${escapeHtml(item.response || '')}</textarea>
+                <button type="button" class="small-action" ${cspActionAttributes('click', 'replyToComplaint', [item.id])}>Save and email reply</button>
+                <small id="complaint-reply-status-${item.id}" aria-live="polite"></small>
             </article>`).join('') : '<p class="no-data">No complaints to process.</p>';
     } catch (error) {
         document.getElementById('staffComplaints').textContent = error.message;
@@ -108,6 +112,21 @@ async function updateComplaintStatus(id, status) {
         await api(`/api/complaints/${id}`, { method: 'PATCH', body: JSON.stringify({ status }) });
         await loadStaffComplaints();
     } catch (error) { alert(error.message); }
+}
+
+async function replyToComplaint(id) {
+    const response = document.getElementById(`complaint-reply-${id}`).value;
+    const status = document.getElementById(`complaint-reply-status-${id}`);
+    status.textContent = 'Saving reply and sending email…';
+    try {
+        const result = await api(`/api/complaints/${encodeURIComponent(id)}/reply`, {
+            method: 'POST',
+            body: JSON.stringify({ response })
+        });
+        status.textContent = result.emailNotice || 'Reply saved and emailed to the student.';
+    } catch (error) {
+        status.textContent = error.message;
+    }
 }
 
 let qrScanner = null;
@@ -171,7 +190,7 @@ async function loadMyDuties() {
     try {
         const { duties } = await api('/api/duties');
         const container = document.getElementById('staffDuties');
-        container.innerHTML = duties.length ? duties.map(item => `<article class="notice-item"><strong>${escapeHtml(item.title)}</strong><p>${item.dueAt ? `Due ${new Date(item.dueAt).toLocaleString()}` : 'No due date'}</p><select aria-label="Duty status" onchange="updateDutyStatus('${item.id}', this.value)"><option value="assigned" ${item.status === 'assigned' ? 'selected' : ''}>Assigned</option><option value="in_progress" ${item.status === 'in_progress' ? 'selected' : ''}>In Progress</option><option value="completed" ${item.status === 'completed' ? 'selected' : ''}>Completed</option></select></article>`).join('') : '<p class="no-data">No duties assigned to you.</p>';
+        container.innerHTML = duties.length ? duties.map(item => `<article class="notice-item"><strong>${escapeHtml(item.title)}</strong><p>${item.dueAt ? `Due ${new Date(item.dueAt).toLocaleString()}` : 'No due date'}</p><select aria-label="Duty status" ${cspActionAttributes('change', 'updateDutyStatus', [item.id, { type: 'value' }])}><option value="assigned" ${item.status === 'assigned' ? 'selected' : ''}>Assigned</option><option value="in_progress" ${item.status === 'in_progress' ? 'selected' : ''}>In Progress</option><option value="completed" ${item.status === 'completed' ? 'selected' : ''}>Completed</option></select></article>`).join('') : '<p class="no-data">No duties assigned to you.</p>';
     } catch (error) { document.getElementById('staffDuties').textContent = error.message; }
 }
 
@@ -329,10 +348,30 @@ async function loadReviews() {
                 <p class="review-meal">${capitalize(review.meal)}</p>
                 <p class="review-comment">${escapeHtml(review.comment)}</p>
                 <p class="review-time">${formatTime(review.timestamp)}</p>
+                ${review.response ? `<p class="complaint-response"><strong>Current reply:</strong><br>${escapeHtml(review.response)}</p>` : ''}
+                <label for="review-reply-${review.id}">Reply to feedback by email</label>
+                <textarea id="review-reply-${review.id}" maxlength="2000" rows="3">${escapeHtml(review.response || '')}</textarea>
+                <button type="button" class="small-action" ${cspActionAttributes('click', 'replyToReview', [review.id])}>Save and email reply</button>
+                <small id="review-reply-status-${review.id}" aria-live="polite"></small>
             </div>
         `).join('');
     } catch (error) {
         console.error(error);
+    }
+}
+
+async function replyToReview(id) {
+    const response = document.getElementById(`review-reply-${id}`).value;
+    const status = document.getElementById(`review-reply-status-${id}`);
+    status.textContent = 'Saving reply and sending email…';
+    try {
+        const result = await api(`/api/reviews/${encodeURIComponent(id)}/reply`, {
+            method: 'POST',
+            body: JSON.stringify({ response })
+        });
+        status.textContent = result.emailNotice || 'Reply saved and emailed to the student.';
+    } catch (error) {
+        status.textContent = error.message;
     }
 }
 

@@ -5,10 +5,12 @@ let currentPaymentBill = null;
 let currentPaymentGateway = 'unavailable';
 let pendingDemoCheckout = null;
 let walletCurrentBalance = 0;
+let walletPaymentInProgress = false;
 let campusTimeZone = 'Asia/Kolkata';
 let bookingCutoffs = { breakfast: '07:30', lunch: '10:30', snacks: '15:00', dinner: '17:30' };
 let lateBookingsAllowed = false;
 let currentQrMeal = '';
+window.registerCspAction('show-current-qr-pass', () => showQrPass(currentQrMeal));
 let qrExpiryTimer = null;
 let qrEligibleMeals = new Set();
 let attendanceData = {
@@ -129,13 +131,11 @@ function checkTimeLimits() {
         const blocked = expired && !lateBookingsAllowed;
         section.querySelectorAll('.attendance-btn').forEach(button => {
             button.disabled = blocked;
-            button.style.opacity = blocked ? '0.5' : '';
-            button.style.cursor = blocked ? 'not-allowed' : '';
         });
         const timeElement = document.getElementById(`${meal}Time`);
         if (timeElement) {
             timeElement.textContent = blocked ? 'Booking cutoff passed' : expired ? 'Cutoff passed · late demo booking enabled' : `Booking cutoff · ${bookingCutoffs[meal] || '--:--'}`;
-            timeElement.style.color = blocked ? 'var(--danger-color)' : '';
+            timeElement.classList.toggle('cutoff-passed', blocked);
         }
     }
 }
@@ -146,8 +146,6 @@ function disableMealSelection(meal) {
         if (h4 && h4.textContent.toLowerCase() === meal) {
             section.querySelectorAll('.attendance-btn').forEach(btn => {
                 btn.disabled = true;
-                btn.style.opacity = '0.5';
-                btn.style.cursor = 'not-allowed';
             });
         }
     });
@@ -211,7 +209,7 @@ async function showQrPass(meal) {
     document.getElementById('qrPassDetails').textContent = `${selectedDate} · ${capitalize(meal)} · valid only on the booking date`;
     image.removeAttribute('src');
     countdown.textContent = 'Preparing a secure pass…';
-    modal.style.display = 'flex';
+    modal.classList.add('is-visible');
     modal.setAttribute('aria-hidden', 'false');
     if (qrExpiryTimer) clearTimeout(qrExpiryTimer);
     if (!qrEligibleMeals.has(meal)) {
@@ -257,7 +255,7 @@ async function showMenu(meal) {
         <h3 class="menu-items-heading">Planned for ${escapeHtml(new Date(`${selectedDate}T00:00:00`).toLocaleDateString())}</h3>
         <ul class="menu-item-list">${menuItems.map(item => `<li><span class="menu-item-mark" aria-hidden="true">${menuFoodIcon(item)}</span><span>${escapeHtml(item)}</span></li>`).join('')}</ul>
     ` : '<p class="no-data">Menu not available for this date.</p>';
-    document.getElementById('menuModal').style.display = 'block';
+    document.getElementById('menuModal').classList.add('is-visible');
 }
 
 function parseMenuItems(value) {
@@ -284,7 +282,7 @@ function showReview(meal) {
     document.getElementById('reviewTitle').textContent = `Review ${capitalize(meal)}`;
     document.getElementById('reviewText').value = '';
     document.querySelectorAll('.star').forEach(star => star.classList.remove('active'));
-    document.getElementById('reviewModal').style.display = 'block';
+    document.getElementById('reviewModal').classList.add('is-visible');
 }
 
 function showComplaint(meal) {
@@ -293,12 +291,12 @@ function showComplaint(meal) {
     document.getElementById('complaintSubject').value = '';
     document.getElementById('complaintText').value = '';
     document.getElementById('complaintImage').value = '';
-    document.getElementById('complaintModal').style.display = 'block';
+    document.getElementById('complaintModal').classList.add('is-visible');
 }
 
 function closeModal(modalId) {
     const modal = document.getElementById(modalId);
-    modal.style.display = 'none';
+    modal.classList.remove('is-visible');
     modal.setAttribute('aria-hidden', 'true');
     if (modalId === 'qrPassModal' && qrExpiryTimer) { clearTimeout(qrExpiryTimer); qrExpiryTimer = null; }
     if (modalId === 'demoPaymentModal') {
@@ -309,9 +307,9 @@ function closeModal(modalId) {
     }
 }
 
-window.onclick = function(event) {
+document.addEventListener('click', event => {
     if (event.target.classList.contains('modal')) closeModal(event.target.id);
-};
+});
 
 function setRating(rating) {
     currentRating = rating;
@@ -526,7 +524,7 @@ async function loadAnnouncements() {
         const container = document.getElementById('studentAnnouncements');
         document.getElementById('announcementUnreadCount').textContent = `${unreadCount} unread`;
         container.innerHTML = notifications.length ? notifications.map(item => `
-            <article class="notice-item ${item.read ? 'read' : 'unread'}"><strong>${escapeHtml(item.title)}</strong><p>${escapeHtml(item.body)}</p><small>${new Date(item.createdAt).toLocaleString()} · ${item.read ? 'Read' : 'Unread'}</small>${item.read ? '' : `<button class="mark-notice-read" type="button" onclick="markAnnouncementRead('${item.id}')">Mark as read</button>`}</article>
+            <article class="notice-item ${item.read ? 'read' : 'unread'}"><strong>${escapeHtml(item.title)}</strong><p>${escapeHtml(item.body)}</p><small>${new Date(item.createdAt).toLocaleString()} · ${item.read ? 'Read' : 'Unread'}</small>${item.read ? '' : `<button class="mark-notice-read" type="button" ${cspActionAttributes('click', 'markAnnouncementRead', [item.id])}>Mark as read</button>`}</article>
         `).join('') : '<p class="no-data">No current announcements.</p>';
     } catch (error) {
         document.getElementById('studentAnnouncements').textContent = error.message;
@@ -543,7 +541,7 @@ async function loadMyComplaints() {
         const { complaints } = await api('/api/complaints/me');
         const container = document.getElementById('myComplaints');
         container.innerHTML = complaints.length ? complaints.map(item => `
-            <article class="notice-item complaint-item"><div class="complaint-item-head"><strong>${escapeHtml(item.subject)}</strong><span class="complaint-status ${escapeHtml(item.status)}">${item.status === 'in_progress' ? 'IN PROGRESS' : item.status.toUpperCase()}</span></div><p>${escapeHtml(item.description)}</p><small>${capitalize(item.meal)} · ${new Date(item.timestamp).toLocaleDateString()}</small>${item.hasAttachment ? `<p><a href="/api/complaints/${encodeURIComponent(item.id)}/image" target="_blank" rel="noopener">View attached photo</a></p>` : ''}</article>
+            <article class="notice-item complaint-item"><div class="complaint-item-head"><strong>${escapeHtml(item.subject)}</strong><span class="complaint-status ${escapeHtml(item.status)}">${item.status === 'in_progress' ? 'IN PROGRESS' : item.status.toUpperCase()}</span></div><p>${escapeHtml(item.description)}</p><small>${capitalize(item.meal)} · ${new Date(item.timestamp).toLocaleDateString()}</small>${item.hasAttachment ? `<p><a href="/api/complaints/${encodeURIComponent(item.id)}/image" target="_blank" rel="noopener">View attached photo</a></p>` : ''}${item.response ? `<p class="complaint-response"><strong>MessMate reply:</strong><br>${escapeHtml(item.response)}</p>` : ''}</article>
         `).join('') : '<p class="no-data">No complaints submitted.</p>';
     } catch (error) {
         document.getElementById('myComplaints').textContent = error.message;
@@ -605,21 +603,28 @@ function updateWalletPaymentButton() {
     if (!button || !hint || !currentPaymentBill) return;
     const due = currentPaymentBill.status !== 'paid';
     const canPay = due && walletCurrentBalance >= Number(currentPaymentBill.amount || 0);
-    button.disabled = !canPay;
+    button.disabled = walletPaymentInProgress || !canPay;
+    button.textContent = walletPaymentInProgress ? 'Processing wallet payment…' : 'Pay this month’s fee from wallet';
     hint.textContent = !due ? 'This month’s fee is already settled.' : canPay
         ? `Wallet balance covers the ${formatCurrency(currentPaymentBill.amount)} fee.`
         : `Add ${formatCurrency(Math.max(0, currentPaymentBill.amount - walletCurrentBalance))} in administrator-recorded credits to use this option.`;
 }
 
 async function payFeeFromWallet() {
-    if (!currentPaymentBill || currentPaymentBill.status === 'paid') return;
+    if (walletPaymentInProgress || !currentPaymentBill || currentPaymentBill.status === 'paid') return;
     if (!confirm(`Use ${formatCurrency(currentPaymentBill.amount)} from your MessMate wallet ledger to pay this month’s fee?`)) return;
+    walletPaymentInProgress = true;
+    updateWalletPaymentButton();
     try {
         const result = await api('/api/payments/wallet', { method: 'POST', body: JSON.stringify({}) });
         renderPaymentBill(result.bill);
         await Promise.all([loadPaymentSummary(), loadWallet()]);
-        alert('Fee payment recorded from your wallet ledger.');
+        alert(result.emailNotice || 'Fee payment recorded from your wallet ledger. A receipt was emailed to your verified address.');
     } catch (error) { alert(error.message); }
+    finally {
+        walletPaymentInProgress = false;
+        updateWalletPaymentButton();
+    }
 }
 
 function renderPaymentHistory(history) {
@@ -635,7 +640,7 @@ function renderPaymentHistory(history) {
             <div>
                 <strong>${escapeHtml(payment.label)}</strong>
                 <span>${escapeHtml(payment.provider)}${payment.demoMethod ? ` (${escapeHtml(payment.demoMethod.toUpperCase())})` : ''} · ${escapeHtml(payment.status)}${payment.paidAt ? ` · ${escapeHtml(new Date(payment.paidAt).toLocaleDateString())}` : ''}</span>
-                ${payment.status === 'paid' && payment.id ? `<a class="payment-receipt-link" href="/api/payments/${encodeURIComponent(payment.id)}/receipt" target="_blank" rel="noopener">View / print receipt</a>` : ''}
+                ${payment.status === 'paid' && payment.id ? `<div class="payment-receipt-actions"><a class="payment-receipt-link" href="/api/payments/${encodeURIComponent(payment.id)}/receipt" target="_blank" rel="noopener">View / print receipt</a><button type="button" class="small-action" ${cspActionAttributes('click', 'emailPaymentReceipt', [payment.id])}>Email receipt</button><small id="receiptEmailStatus-${escapeHtml(payment.id)}">${payment.receiptEmailSentAt ? 'Receipt email sent.' : 'Receipt email not sent.'}</small></div>` : ''}
             </div>
             <strong>${formatCurrency(payment.amount)}</strong>
         </div>
@@ -648,7 +653,7 @@ function showDemoPayment(checkout) {
     document.getElementById('demoPaymentAmount').textContent = formatCurrency(checkout.bill.amount);
     document.getElementById('demoPaymentError').textContent = '';
     const modal = document.getElementById('demoPaymentModal');
-    modal.style.display = 'flex';
+    modal.classList.add('is-visible');
     modal.setAttribute('aria-hidden', 'false');
     setDemoPaymentMethod();
 }
@@ -784,11 +789,22 @@ async function verifyPayment(payload) {
         });
         renderPaymentBill(data.bill);
         await loadPaymentSummary();
-        alert('Payment completed successfully.');
+        alert(data.emailNotice || 'Payment completed successfully. A receipt was emailed to your verified address.');
         return true;
     } catch (error) {
         alert(error.message);
         return false;
+    }
+}
+
+async function emailPaymentReceipt(paymentId) {
+    const status = document.getElementById(`receiptEmailStatus-${paymentId}`);
+    if (status) status.textContent = 'Sending receipt email…';
+    try {
+        await api(`/api/payments/${encodeURIComponent(paymentId)}/receipt/email`, { method: 'POST' });
+        if (status) status.textContent = 'Receipt email sent.';
+    } catch (error) {
+        if (status) status.textContent = error.message;
     }
 }
 

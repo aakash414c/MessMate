@@ -6,6 +6,8 @@
     <meta name="theme-color" content="#174b3a">
     <meta name="apple-mobile-web-app-capable" content="yes">
     <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+    <script src="./js/theme.js"></script>
+    <script src="./js/csp-actions.js"></script>
     <title>Student Dashboard - MessMate</title>
     <link rel="manifest" href="/manifest.webmanifest">
     <link rel="icon" href="/assets/messmate-mark.svg" type="image/svg+xml">
@@ -13,6 +15,8 @@
     <link rel="stylesheet" href="./css/student-dashboard.css">
     <link rel="stylesheet" href="./css/global-search.css">
     <link rel="stylesheet" href="./css/brand-polish.css">
+    <link rel="stylesheet" href="./css/support-chat.css">
+    <link rel="stylesheet" href="./css/theme.css">
         <!-- <link rel="stylesheet" href="./css/style.css"> -->
 </head>
 <body>
@@ -26,7 +30,7 @@
                     <p>Plan your meals, manage your mess</p>
                 </div>
             </div>
-            <div class="header-actions"><button class="push-subscribe-btn" id="pushSubscribeButton" type="button" disabled>Enable alerts</button><span class="push-subscribe-status" id="pushSubscribeStatus" role="status" aria-live="polite">Checking notification support…</span><button class="logout-btn" onclick="logout()">Logout</button></div>
+            <div class="header-actions"><button class="push-subscribe-btn" id="pushSubscribeButton" type="button" disabled>Enable alerts</button><span class="push-subscribe-status" id="pushSubscribeStatus" role="status" aria-live="polite">Checking notification support…</span><button class="logout-btn" data-csp-event="click" data-csp-action="logout">Logout</button></div>
         </header>
         <details class="global-search-panel"><summary>Search MessMate</summary><p class="global-search-help">Search menus, current announcements, your bookings, your complaints, and your payment records. Results are limited to your account.</p><form id="globalSearchForm" class="global-search-form"><input id="globalSearchInput" type="search" minlength="2" maxlength="80" placeholder="Dish, notice, booking, complaint…" aria-label="Search your menus, announcements, bookings, complaints, and payments" required><button type="submit">Search</button></form><div id="globalSearchResults" class="global-search-results" role="status"></div></details>
 
@@ -64,21 +68,21 @@
                         <span class="payment-label">Amount Due</span>
                         <strong id="paymentAmount">Rs. 0</strong>
                     </div>
-                    <button class="pay-btn" id="payButton" onclick="payMessFee()">Pay Now</button>
+                    <button class="pay-btn" id="payButton" data-csp-event="click" data-csp-action="payMessFee">Pay Now</button>
                 </div>
                 <div id="paymentHistory" class="payment-history">
                     <p class="no-data">No payments yet</p>
                 </div>
             </div>
 
-            <section class="card wallet-card"><h3>Student wallet</h3><p><span class="muted">Recorded balance</span> <strong id="walletBalance">Rs. 0</strong></p><p id="walletNote" class="payment-subtitle" role="note"></p><button class="action-btn" id="walletPayButton" type="button" onclick="payFeeFromWallet()" disabled>Pay this month’s fee from wallet</button><p id="walletPayHint" class="payment-subtitle" role="status"></p><div id="walletTransactions" class="wallet-transactions"><p class="no-data">Loading wallet…</p></div></section>
+            <section class="card wallet-card"><h3>Student wallet</h3><p><span class="muted">Recorded balance</span> <strong id="walletBalance">Rs. 0</strong></p><p id="walletNote" class="payment-subtitle" role="note"></p><button class="action-btn" id="walletPayButton" type="button" data-csp-event="click" data-csp-action="payFeeFromWallet" disabled>Pay this month’s fee from wallet</button><p id="walletPayHint" class="payment-subtitle" role="status"></p><div id="walletTransactions" class="wallet-transactions"><p class="no-data">Loading wallet…</p></div></section>
 
             <!-- Mess Attendance Card -->
             <div class="card attendance-card">
                 <h3>Meal bookings</h3>
                 <p class="attendance-subtitle" id="bookingTimezoneNote">Reserve saves immediately. Select Cancel, then save your changes. You can book up to 14 days ahead.</p>
                 <label for="bookingDate">Booking date</label>
-                <input type="date" id="bookingDate" onchange="bookingDateChanged()">
+                <input type="date" id="bookingDate" data-csp-event="change" data-csp-action="bookingDateChanged">
                 <p id="bookingStatus" role="status" aria-live="polite"></p>
 
                 <!-- Breakfast -->
@@ -86,17 +90,17 @@
                     <div class="meal-header">
                         <h4>Breakfast</h4>
                         <div class="meal-actions">
-                            <button class="action-btn" onclick="showReview('breakfast')">Review</button>
-                            <button class="action-btn" onclick="showMenu('breakfast')">MENU</button>
-                            <button class="action-btn qr-pass-btn" type="button" disabled onclick="showQrPass('breakfast')">QR pass</button>
+                            <button class="action-btn" data-csp-event="click" data-csp-action="showReview" data-csp-args="[&quot;breakfast&quot;]">Review</button>
+                            <button class="action-btn" data-csp-event="click" data-csp-action="showMenu" data-csp-args="[&quot;breakfast&quot;]">MENU</button>
+                            <button class="action-btn qr-pass-btn" type="button" disabled data-csp-event="click" data-csp-action="showQrPass" data-csp-args="[&quot;breakfast&quot;]">QR pass</button>
                         </div>
                     </div>
                     <div class="meal-attendance">
-                        <button class="attendance-btn yes-btn active" onclick="reserveMeal('breakfast')">Reserve</button>
-                        <button class="attendance-btn no-btn" onclick="selectAttendance('breakfast', 'no')">Cancel</button>
+                        <button class="attendance-btn yes-btn active" data-csp-event="click" data-csp-action="reserveMeal" data-csp-args="[&quot;breakfast&quot;]">Reserve</button>
+                        <button class="attendance-btn no-btn" data-csp-event="click" data-csp-action="selectAttendance" data-csp-args="[&quot;breakfast&quot;,&quot;no&quot;]">Cancel</button>
                     </div>
                     <p class="time-limit" id="breakfastTime">Choosing time till ->7:30AM</p>
-                    <button class="action-btn complaint-btn" onclick="showComplaint('breakfast')">Complaint</button>
+                    <button class="action-btn complaint-btn" data-csp-event="click" data-csp-action="showComplaint" data-csp-args="[&quot;breakfast&quot;]">Complaint</button>
                 </div>
 
                 <!-- Lunch -->
@@ -104,17 +108,17 @@
                     <div class="meal-header">
                         <h4>Lunch</h4>
                         <div class="meal-actions">
-                            <button class="action-btn" onclick="showReview('lunch')">Review</button>
-                            <button class="action-btn" onclick="showMenu('lunch')">MENU</button>
-                            <button class="action-btn qr-pass-btn" type="button" disabled onclick="showQrPass('lunch')">QR pass</button>
+                            <button class="action-btn" data-csp-event="click" data-csp-action="showReview" data-csp-args="[&quot;lunch&quot;]">Review</button>
+                            <button class="action-btn" data-csp-event="click" data-csp-action="showMenu" data-csp-args="[&quot;lunch&quot;]">MENU</button>
+                            <button class="action-btn qr-pass-btn" type="button" disabled data-csp-event="click" data-csp-action="showQrPass" data-csp-args="[&quot;lunch&quot;]">QR pass</button>
                         </div>
                     </div>
                     <div class="meal-attendance">
-                        <button class="attendance-btn yes-btn active" onclick="reserveMeal('lunch')">Reserve</button>
-                        <button class="attendance-btn no-btn" onclick="selectAttendance('lunch', 'no')">Cancel</button>
+                        <button class="attendance-btn yes-btn active" data-csp-event="click" data-csp-action="reserveMeal" data-csp-args="[&quot;lunch&quot;]">Reserve</button>
+                        <button class="attendance-btn no-btn" data-csp-event="click" data-csp-action="selectAttendance" data-csp-args="[&quot;lunch&quot;,&quot;no&quot;]">Cancel</button>
                     </div>
                     <p class="time-limit" id="lunchTime">Choosing time till ->10:30AM</p>
-                    <button class="action-btn complaint-btn" onclick="showComplaint('lunch')">Complaint</button>
+                    <button class="action-btn complaint-btn" data-csp-event="click" data-csp-action="showComplaint" data-csp-args="[&quot;lunch&quot;]">Complaint</button>
                 </div>
 
                 <!-- Snacks -->
@@ -122,17 +126,17 @@
                     <div class="meal-header">
                         <h4>Snacks</h4>
                         <div class="meal-actions">
-                            <button class="action-btn" onclick="showReview('snacks')">Review</button>
-                            <button class="action-btn" onclick="showMenu('snacks')">MENU</button>
-                            <button class="action-btn qr-pass-btn" type="button" disabled onclick="showQrPass('snacks')">QR pass</button>
+                            <button class="action-btn" data-csp-event="click" data-csp-action="showReview" data-csp-args="[&quot;snacks&quot;]">Review</button>
+                            <button class="action-btn" data-csp-event="click" data-csp-action="showMenu" data-csp-args="[&quot;snacks&quot;]">MENU</button>
+                            <button class="action-btn qr-pass-btn" type="button" disabled data-csp-event="click" data-csp-action="showQrPass" data-csp-args="[&quot;snacks&quot;]">QR pass</button>
                         </div>
                     </div>
                     <div class="meal-attendance">
-                        <button class="attendance-btn yes-btn active" onclick="reserveMeal('snacks')">Reserve</button>
-                        <button class="attendance-btn no-btn" onclick="selectAttendance('snacks', 'no')">Cancel</button>
+                        <button class="attendance-btn yes-btn active" data-csp-event="click" data-csp-action="reserveMeal" data-csp-args="[&quot;snacks&quot;]">Reserve</button>
+                        <button class="attendance-btn no-btn" data-csp-event="click" data-csp-action="selectAttendance" data-csp-args="[&quot;snacks&quot;,&quot;no&quot;]">Cancel</button>
                     </div>
                     <p class="time-limit" id="snacksTime">Choosing time till ->3:00PM</p>
-                    <button class="action-btn complaint-btn" onclick="showComplaint('snacks')">Complaint</button>
+                    <button class="action-btn complaint-btn" data-csp-event="click" data-csp-action="showComplaint" data-csp-args="[&quot;snacks&quot;]">Complaint</button>
                 </div>
 
                 <!-- Dinner -->
@@ -140,21 +144,21 @@
                     <div class="meal-header">
                         <h4>Dinner</h4>
                         <div class="meal-actions">
-                            <button class="action-btn" onclick="showReview('dinner')">Review</button>
-                            <button class="action-btn" onclick="showMenu('dinner')">MENU</button>
-                            <button class="action-btn qr-pass-btn" type="button" disabled onclick="showQrPass('dinner')">QR pass</button>
+                            <button class="action-btn" data-csp-event="click" data-csp-action="showReview" data-csp-args="[&quot;dinner&quot;]">Review</button>
+                            <button class="action-btn" data-csp-event="click" data-csp-action="showMenu" data-csp-args="[&quot;dinner&quot;]">MENU</button>
+                            <button class="action-btn qr-pass-btn" type="button" disabled data-csp-event="click" data-csp-action="showQrPass" data-csp-args="[&quot;dinner&quot;]">QR pass</button>
                         </div>
                     </div>
                     <div class="meal-attendance">
-                        <button class="attendance-btn yes-btn active" onclick="reserveMeal('dinner')">Reserve</button>
-                        <button class="attendance-btn no-btn" onclick="selectAttendance('dinner', 'no')">Cancel</button>
+                        <button class="attendance-btn yes-btn active" data-csp-event="click" data-csp-action="reserveMeal" data-csp-args="[&quot;dinner&quot;]">Reserve</button>
+                        <button class="attendance-btn no-btn" data-csp-event="click" data-csp-action="selectAttendance" data-csp-args="[&quot;dinner&quot;,&quot;no&quot;]">Cancel</button>
                     </div>
                     <p class="time-limit" id="dinnerTime">Choosing time till ->5:30PM</p>
-                    <button class="action-btn complaint-btn" onclick="showComplaint('dinner')">Complaint</button>
+                    <button class="action-btn complaint-btn" data-csp-event="click" data-csp-action="showComplaint" data-csp-args="[&quot;dinner&quot;]">Complaint</button>
                 </div>
 
                 <!-- Submit Button -->
-                    <button class="submit-btn" onclick="submitAttendance()">Save meal bookings</button>
+                    <button class="submit-btn" data-csp-event="click" data-csp-action="submitAttendance">Save meal bookings</button>
             </div>
             <section class="card" aria-labelledby="myComplaintsHeading">
                 <h3 id="myComplaintsHeading">My complaints</h3>
@@ -163,31 +167,31 @@
         </main>
     </div>
 
-    <div id="qrPassModal" class="modal" aria-hidden="true">
+    <div id="qrPassModal" class="modal modal-centered" aria-hidden="true">
         <div class="modal-content qr-pass-modal" role="dialog" aria-modal="true" aria-labelledby="qrPassTitle">
-            <button class="close" type="button" aria-label="Close QR pass" onclick="closeModal('qrPassModal')">&times;</button>
+            <button class="close" type="button" aria-label="Close QR pass" data-csp-event="click" data-csp-action="closeModal" data-csp-args="[&quot;qrPassModal&quot;]">&times;</button>
             <p class="eyebrow">Booked meal</p>
             <h2 id="qrPassTitle">Meal entry pass</h2>
             <p id="qrPassDetails" class="payment-subtitle"></p>
             <img id="qrPassImage" class="qr-pass-image" alt="Date-bound MessMate meal entry QR code">
             <p id="qrPassCountdown" class="qr-pass-countdown" role="status" aria-live="polite">Preparing pass…</p>
             <p class="qr-pass-help">Show this code to mess staff on the booked date. It expires at the end of that campus day and can only be used once for an active booking.</p>
-            <button class="btn btn-secondary" type="button" onclick="showQrPass(currentQrMeal)">Refresh pass</button>
+            <button class="btn btn-secondary" type="button" data-csp-event="click" data-csp-action="show-current-qr-pass">Refresh pass</button>
         </div>
     </div>
 
-    <div id="demoPaymentModal" class="modal" aria-hidden="true">
+    <div id="demoPaymentModal" class="modal modal-centered" aria-hidden="true">
         <div class="modal-content demo-payment-modal" role="dialog" aria-modal="true" aria-labelledby="demoPaymentTitle">
-            <button class="close" type="button" aria-label="Close demo payment" onclick="closeModal('demoPaymentModal')">&times;</button>
+            <button class="close" type="button" aria-label="Close demo payment" data-csp-event="click" data-csp-action="closeModal" data-csp-args="[&quot;demoPaymentModal&quot;]">&times;</button>
             <p class="eyebrow">Simulated demo checkout</p>
             <h2 id="demoPaymentTitle">Pay mess fee</h2>
             <p class="demo-payment-warning">Demo only: no money moves. Do not enter real payment details. Use only the sample values shown below.</p>
             <p class="demo-payment-amount">Amount <strong id="demoPaymentAmount">INR 0</strong></p>
-            <form class="demo-payment-form" onsubmit="submitDemoPayment(event)">
+            <form class="demo-payment-form" data-csp-event="submit" data-csp-action="submitDemoPayment" data-csp-args="[{&quot;type&quot;:&quot;event&quot;}]">
                 <fieldset class="demo-payment-methods">
                     <legend>Choose demo method</legend>
-                    <label><input type="radio" name="demoPaymentMethod" value="upi" checked onchange="setDemoPaymentMethod()"> UPI</label>
-                    <label><input type="radio" name="demoPaymentMethod" value="card" onchange="setDemoPaymentMethod()"> Card</label>
+                    <label><input type="radio" name="demoPaymentMethod" value="upi" checked data-csp-event="change" data-csp-action="setDemoPaymentMethod"> UPI</label>
+                    <label><input type="radio" name="demoPaymentMethod" value="card" data-csp-event="change" data-csp-action="setDemoPaymentMethod"> Card</label>
                 </fieldset>
                 <div id="demoUpiFields" class="demo-payment-fields">
                     <label for="demoUpiId">Demo UPI ID</label>
@@ -216,7 +220,7 @@
     <!-- Menu Modal -->
     <div id="menuModal" class="modal">
         <div class="modal-content">
-            <span class="close" onclick="closeModal('menuModal')">&times;</span>
+            <span class="close" data-csp-event="click" data-csp-action="closeModal" data-csp-args="[&quot;menuModal&quot;]">&times;</span>
             <h2 id="menuTitle">Today's Menu</h2>
             <div id="menuContent" class="menu-content">
                 <p>Loading menu...</p>
@@ -227,17 +231,17 @@
     <!-- Review Modal -->
     <div id="reviewModal" class="modal">
         <div class="modal-content">
-            <span class="close" onclick="closeModal('reviewModal')">&times;</span>
+            <span class="close" data-csp-event="click" data-csp-action="closeModal" data-csp-args="[&quot;reviewModal&quot;]">&times;</span>
             <h2 id="reviewTitle">Submit Review</h2>
-            <form onsubmit="submitReview(event)" class="review-form">
+            <form data-csp-event="submit" data-csp-action="submitReview" data-csp-args="[{&quot;type&quot;:&quot;event&quot;}]" class="review-form">
                 <div class="rating-section">
                     <label>Rating:</label>
                     <div class="star-rating">
-                        <span class="star" onclick="setRating(1)">★</span>
-                        <span class="star" onclick="setRating(2)">★</span>
-                        <span class="star" onclick="setRating(3)">★</span>
-                        <span class="star" onclick="setRating(4)">★</span>
-                        <span class="star" onclick="setRating(5)">★</span>
+                        <span class="star" data-csp-event="click" data-csp-action="setRating" data-csp-args="[1]">★</span>
+                        <span class="star" data-csp-event="click" data-csp-action="setRating" data-csp-args="[2]">★</span>
+                        <span class="star" data-csp-event="click" data-csp-action="setRating" data-csp-args="[3]">★</span>
+                        <span class="star" data-csp-event="click" data-csp-action="setRating" data-csp-args="[4]">★</span>
+                        <span class="star" data-csp-event="click" data-csp-action="setRating" data-csp-args="[5]">★</span>
                     </div>
                 </div>
                 <textarea id="reviewText" placeholder="Write your review here..." rows="5" required></textarea>
@@ -249,9 +253,9 @@
     <!-- Complaint Modal -->
     <div id="complaintModal" class="modal">
         <div class="modal-content">
-            <span class="close" onclick="closeModal('complaintModal')">&times;</span>
+            <span class="close" data-csp-event="click" data-csp-action="closeModal" data-csp-args="[&quot;complaintModal&quot;]">&times;</span>
             <h2 id="complaintTitle">Submit Complaint</h2>
-            <form onsubmit="submitComplaint(event)" class="complaint-form">
+            <form data-csp-event="submit" data-csp-action="submitComplaint" data-csp-args="[{&quot;type&quot;:&quot;event&quot;}]" class="complaint-form">
                 <input type="text" id="complaintSubject" placeholder="Subject" required>
                 <textarea id="complaintText" placeholder="Describe your complaint..." rows="5" required></textarea>
                 <label for="complaintImage">Photo attachment (optional)</label>
@@ -264,6 +268,7 @@
 
     <script src="https://checkout.razorpay.com/v1/checkout.js"></script>
     <script src="js/student-dashboard.js"></script>
+    <script src="js/support-chat.js"></script>
     <script src="js/global-search.js"></script>
     <script src="js/push-notifications.js"></script>
     <script src="js/motion.js"></script>

@@ -586,6 +586,16 @@ img {
     gap: 1.5rem;
 }
 
+#loginCredentials {
+    display: flex;
+    flex-direction: column;
+    gap: 1.5rem;
+}
+
+#loginModal [hidden] {
+    display: none !important;
+}
+
 .form-group {
     display: flex;
     flex-direction: column;
@@ -612,6 +622,13 @@ img {
 .form-hint {
     color: var(--text-light);
     font-size: 0.85rem;
+}
+
+.complaint-response {
+    padding: 0.7rem;
+    border-left: 3px solid var(--primary-color);
+    background: var(--bg-light);
+    white-space: pre-wrap;
 }
 
 .form-options {

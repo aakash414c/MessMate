@@ -6,6 +6,8 @@
     <meta name="theme-color" content="#174b3a">
     <meta name="apple-mobile-web-app-capable" content="yes">
     <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+    <script src="./js/theme.js"></script>
+    <script src="./js/csp-actions.js"></script>
     <title>Create a student account · MessMate</title>
     <link rel="manifest" href="/manifest.webmanifest">
     <link rel="icon" href="/assets/messmate-mark.svg" type="image/svg+xml">
@@ -13,6 +15,8 @@
     <link rel="stylesheet" href="./css/main.css">
     <link rel="stylesheet" href="./css/signup.css">
     <link rel="stylesheet" href="./css/brand-polish.css">
+    <link rel="stylesheet" href="./css/support-chat.css">
+    <link rel="stylesheet" href="./css/theme.css">
 </head>
 <body class="signup-page">
     <header class="signup-header">
@@ -29,11 +33,17 @@
                 <h1 id="signupTitle">Create your account</h1>
                 <p>Use your student ID to join MessMate and start planning meals.</p>
             </div>
-            <form class="login-form signup-form" onsubmit="handleSignup(event)">
+            <form class="login-form signup-form" data-csp-event="submit" data-csp-action="handleSignup" data-csp-args="[{&quot;type&quot;:&quot;event&quot;}]">
+                <div id="signupCredentials">
                 <div class="form-group">
                     <label for="signupStudentId">12-digit student ID</label>
                     <input id="signupStudentId" name="userId" type="text" inputmode="numeric" autocomplete="username" pattern="[0-9]{12}" minlength="12" maxlength="12" placeholder="Example: 240010130009" aria-describedby="studentIdHint" required>
                     <small id="studentIdHint" class="form-hint">The demo checks the ID format but does not verify it against a campus directory.</small>
+                </div>
+                <div class="form-group">
+                    <label for="signupEmail">Email address</label>
+                    <input id="signupEmail" name="email" type="email" autocomplete="email" maxlength="254" placeholder="you@example.com" required>
+                    <small class="form-hint">A six-digit verification code will be sent to this address.</small>
                 </div>
                 <div class="form-group">
                     <label for="signupPassword">Password</label>
@@ -44,15 +54,23 @@
                     <label for="signupConfirmPassword">Confirm password</label>
                     <input id="signupConfirmPassword" name="confirmPassword" type="password" autocomplete="new-password" minlength="12" maxlength="200" required>
                 </div>
+                </div>
+                <div id="signupOtpGroup" class="form-group" hidden>
+                    <label for="signupOtp">Email verification code</label>
+                    <input id="signupOtp" name="otp" type="text" inputmode="numeric" autocomplete="one-time-code" pattern="[0-9]{6}" maxlength="6" placeholder="6-digit code">
+                    <small id="signupOtpHint" class="form-hint"></small>
+                </div>
                 <p id="signupMessage" class="signup-message" role="status" aria-live="polite"></p>
                 <button id="signupSubmit" type="submit" class="btn btn-primary btn-block">Create student account</button>
+                <button id="signupRestart" type="button" class="btn btn-block" data-csp-event="click" data-csp-action="restartSignup" hidden>Change details or request another code</button>
             </form>
             <p class="signup-role-note">Staff, manager, and administrator accounts are created by an administrator.</p>
-            <p class="signup-login-prompt">Already have an account? <a href="index.html" onclick="sessionStorage.setItem('openStudentLogin', 'true')">Sign in</a></p>
+            <p class="signup-login-prompt">Already have an account? <a href="index.html" data-csp-event="click" data-csp-action="remember-student-login">Sign in</a></p>
         </section>
     </main>
     <script src="js/auth.js"></script>
     <script src="js/motion.js"></script>
     <script src="js/pwa.js"></script>
+    <script src="js/support-chat.js"></script>
 </body>
 </html>

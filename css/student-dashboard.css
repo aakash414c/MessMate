@@ -434,6 +434,7 @@ textarea {
 }
 
 .payment-receipt-link { display: inline-block; margin-top: .35rem; color: #176146; font-weight: 700; }
+.payment-receipt-actions { display: flex; flex-direction: column; align-items: flex-start; gap: .35rem; margin-top: .35rem; }
 .wallet-card > p:first-of-type { display: flex; justify-content: space-between; gap: 1rem; align-items: center; font-size: 1.1rem; }
 .wallet-card > p:first-of-type strong { color: #176146; font-size: 1.35rem; }
 .wallet-transactions { display: grid; gap: .55rem; margin-top: .85rem; }

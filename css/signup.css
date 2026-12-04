@@ -49,6 +49,8 @@
 .signup-card-heading h1 { margin-bottom: 0.45rem; color: var(--text-dark); font-size: clamp(1.7rem, 5vw, 2.15rem); line-height: 1.2; }
 .signup-card-heading p:last-child { color: var(--text-light); }
 .signup-form { gap: 1.2rem; }
+.signup-form #signupCredentials { display: flex; flex-direction: column; gap: 1.2rem; }
+.signup-form [hidden] { display: none !important; }
 .signup-form .btn { min-height: 48px; }
 .signup-message { min-height: 1.3rem; color: #a12727; font-size: 0.92rem; }
 .signup-role-note, .signup-login-prompt { margin-top: 1.3rem; color: var(--text-light); font-size: 0.9rem; text-align: center; }

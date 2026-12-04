@@ -16,6 +16,12 @@ const validEnvironment = {
     NODE_ENV: 'production',
     MONGODB_URI: authenticatedMongoUri('mongodb+srv:', 'cluster.example.invalid'),
     QR_SIGNING_SECRET: 'q'.repeat(32),
+    SMTP_HOST: 'smtp.example.invalid',
+    SMTP_PORT: '587',
+    SMTP_SECURE: 'false',
+    SMTP_FROM: 'messmate@example.invalid',
+    SMTP_USER: 'placeholder-user',
+    SMTP_PASS: 'placeholder-password',
     RAZORPAY_KEY_ID: ['rzp', 'live', 'example'].join('_'),
     RAZORPAY_KEY_SECRET: 'test-secret-placeholder',
     VAPID_PUBLIC_KEY: '',
@@ -39,6 +45,16 @@ function verify(overrides = {}) {
 test('production verifier accepts a complete production environment', () => {
     const result = verify();
     assert.equal(result.status, 0, result.stderr);
+});
+
+test('production verifier requires complete SMTP settings and paired credentials', () => {
+    const missingHost = verify({ SMTP_HOST: '' });
+    assert.equal(missingHost.status, 1);
+    assert.match(missingHost.stderr, /SMTP_HOST is required/);
+
+    const partialCredentials = verify({ SMTP_PASS: '' });
+    assert.equal(partialCredentials.status, 1);
+    assert.match(partialCredentials.stderr, /both SMTP_USER and SMTP_PASS/);
 });
 
 test('production verifier accepts an isolated simulated-payment demo deployment', () => {

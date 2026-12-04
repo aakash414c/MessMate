@@ -399,9 +399,19 @@ tbody tr:nth-child(even) { background: #f8f5ec; }
 @media (max-width: 600px) { .technology-section { padding: 3.5rem 1rem; }.workflow-steps { grid-template-columns: 1fr; }.workflow-step { min-height: 0; }.technology-stack > div { padding: .85rem; }.technology-stack strong { font-size: .82rem; } }
 
 /* Scroll reveals enhance the existing entrance and hover motion without moving focus. */
+#liveConnectionStatus { position: fixed; right: 18px; bottom: 18px; z-index: 3000; display: flex; align-items: center; gap: 8px; padding: 8px 12px; border-radius: 999px; background: #17372f; color: #fff; font-size: .78rem; font-weight: 700; box-shadow: 0 8px 24px rgba(20,40,34,.18); transition: .2s; }
+#liveConnectionStatus span { width: 8px; height: 8px; border-radius: 50%; background: #ffc857; }
+#liveConnectionStatus[data-state="live"] span { background: #67d391; box-shadow: 0 0 0 4px rgba(103,211,145,.15); }
+#liveConnectionStatus[data-state="offline"] span { background: #ff7a66; }
+@media (max-width: 600px) { #liveConnectionStatus { right: 10px; bottom: 10px; } }
+@media (prefers-reduced-motion: reduce) { #liveConnectionStatus { transition: none; } }
+
 html.motion-ready [data-reveal] {
     transition: opacity .55s ease var(--reveal-delay, 0ms), translate .55s cubic-bezier(.18,.72,.28,1) var(--reveal-delay, 0ms);
 }
+html.motion-ready [data-reveal-delay="1"] { --reveal-delay: 65ms; }
+html.motion-ready [data-reveal-delay="2"] { --reveal-delay: 130ms; }
+html.motion-ready [data-reveal-delay="3"] { --reveal-delay: 195ms; }
 html.motion-ready [data-reveal]:not(.is-visible) { opacity: 0; translate: 0 16px; }
 html.motion-ready [data-reveal].is-visible { opacity: 1; translate: 0 0; }
 @media (prefers-reduced-motion: reduce) {

@@ -1,0 +1,447 @@
+html {
+    color-scheme: light;
+}
+
+.modal.is-visible {
+    display: block;
+}
+
+.modal.modal-centered.is-visible {
+    display: flex;
+}
+
+html[data-theme="dark"] {
+    color-scheme: dark;
+    --primary-color: #79c99b;
+    --primary-dark: #205b3f;
+    --secondary-color: #87bdf0;
+    --danger-color: #ed8279;
+    --warning-color: #edb958;
+    --success-color: #79c99b;
+    --text-dark: #e6eee8;
+    --text-light: #b4c1b8;
+    --bg-light: #141b17;
+    --bg-gray: #29352e;
+    --white: #1e2922;
+    --brand-line: #39473d;
+    --shadow: 0 8px 24px rgba(0, 0, 0, .22);
+    --shadow-lg: 0 18px 50px rgba(0, 0, 0, .34);
+}
+
+.cutoff-passed {
+    color: var(--danger-color);
+}
+
+.theme-sync-status {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    padding: 0;
+    margin: -1px;
+    overflow: hidden;
+    clip: rect(0, 0, 0, 0);
+    white-space: nowrap;
+    border: 0;
+}
+
+html[data-theme="dark"] body {
+    color: #e6eee8;
+    background-color: #141b17;
+    background-image:
+        radial-gradient(ellipse at 8% 5%, rgba(232, 165, 61, .045), transparent 32rem),
+        radial-gradient(ellipse at 94% 28%, rgba(74, 151, 105, .07), transparent 36rem);
+}
+
+html[data-theme="dark"] h1,
+html[data-theme="dark"] h2,
+html[data-theme="dark"] h3,
+html[data-theme="dark"] h4 {
+    color: #e6eee8;
+}
+
+html[data-theme="dark"] .navbar,
+html[data-theme="dark"] .signup-header {
+    border-color: #354239;
+    background: rgba(26, 36, 30, .96);
+}
+
+html[data-theme="dark"] .brand-name,
+html[data-theme="dark"] .signup-brand {
+    color: #9bd9b2;
+}
+
+html[data-theme="dark"] .nav-links a {
+    color: #d3ded6;
+}
+
+html[data-theme="dark"] .nav-links a:hover,
+html[data-theme="dark"] .role-link,
+html[data-theme="dark"] .planning-link,
+html[data-theme="dark"] .payment-receipt-link,
+html[data-theme="dark"] .signup-login-prompt a {
+    color: #9bd9b2;
+}
+
+html[data-theme="dark"] .signup-nav-btn {
+    border-color: #577661;
+    color: #b7e4c7;
+    background: transparent;
+}
+
+html[data-theme="dark"] .signup-nav-btn:hover {
+    background: #293a2f;
+}
+
+html[data-theme="dark"] .nav-toggle {
+    border-color: #46564b;
+}
+
+html[data-theme="dark"] .hero {
+    background:
+        radial-gradient(ellipse at 82% 22%, rgba(232, 165, 61, .08), transparent 23rem),
+        linear-gradient(112deg, #18221b 0%, #1a251e 51%, #1b2b21 100%);
+}
+
+html[data-theme="dark"] .hero-subtitle,
+html[data-theme="dark"] .hero-description,
+html[data-theme="dark"] .stat-item p,
+html[data-theme="dark"] .section-subtitle,
+html[data-theme="dark"] .about-text,
+html[data-theme="dark"] .role-card p,
+html[data-theme="dark"] .planning-copy > p:not(.eyebrow),
+html[data-theme="dark"] .flow-step small,
+html[data-theme="dark"] .objective-card p,
+html[data-theme="dark"] .workflow-step p,
+html[data-theme="dark"] .prototype-note,
+html[data-theme="dark"] .app-launch-card p {
+    color: #b4c1b8;
+}
+
+html[data-theme="dark"] .hero-kicker,
+html[data-theme="dark"] .eyebrow {
+    color: #e6b96a;
+}
+
+html[data-theme="dark"] .btn-secondary {
+    border-color: #55715f;
+    color: #c0e4cc;
+    background: #26372c;
+}
+
+html[data-theme="dark"] .btn-secondary:hover {
+    color: #142019;
+    background: #9bd9b2;
+}
+
+html[data-theme="dark"] .features,
+html[data-theme="dark"] .contact,
+html[data-theme="dark"] .roles-section,
+html[data-theme="dark"] .technology-section {
+    background: #171f1a;
+}
+
+html[data-theme="dark"] .about,
+html[data-theme="dark"] .planning-section,
+html[data-theme="dark"] .objectives-section {
+    background: linear-gradient(130deg, #18211b, #1a241d);
+}
+
+html[data-theme="dark"] .feature-card,
+html[data-theme="dark"] .about-feature-item,
+html[data-theme="dark"] .contact-item,
+html[data-theme="dark"] .role-card,
+html[data-theme="dark"] .planning-flow,
+html[data-theme="dark"] .objective-card,
+html[data-theme="dark"] .workflow-step,
+html[data-theme="dark"] .technology-stack,
+html[data-theme="dark"] .app-launch-card,
+html[data-theme="dark"] .signup-card,
+html[data-theme="dark"] .modal-content,
+html[data-theme="dark"] .global-search-panel,
+html[data-theme="dark"] .global-search-results li {
+    border-color: #35443a;
+    color: #e6eee8;
+    background: #202a24;
+    box-shadow: 0 10px 28px rgba(0, 0, 0, .2);
+}
+
+html[data-theme="dark"] .feature-icon,
+html[data-theme="dark"] .role-symbol,
+html[data-theme="dark"] .flow-icon {
+    border-color: #46564b;
+    color: #dce9df;
+    background: #2b3a30;
+}
+
+html[data-theme="dark"] .role-staff .role-symbol,
+html[data-theme="dark"] .role-manager .role-symbol,
+html[data-theme="dark"] .role-admin .role-symbol {
+    color: #e6eee8;
+    background: #2b3a30;
+}
+
+html[data-theme="dark"] .feature-card h3,
+html[data-theme="dark"] .flow-step strong,
+html[data-theme="dark"] .technology-stack strong,
+html[data-theme="dark"] .metric-card strong {
+    color: #e6eee8;
+}
+
+html[data-theme="dark"] .signup-page {
+    background: linear-gradient(145deg, #141b17, #19221c 68%, #1a2520);
+}
+
+html[data-theme="dark"] .signup-card-heading h1 {
+    color: #e6eee8;
+}
+
+html[data-theme="dark"] .card:not(.user-info-card),
+html[data-theme="dark"] .manager-grid .card:not(.user-info-card),
+html[data-theme="dark"] .overview-item,
+html[data-theme="dark"] .stat-box,
+html[data-theme="dark"] .count-item,
+html[data-theme="dark"] .student-count-box,
+html[data-theme="dark"] .meal-section,
+html[data-theme="dark"] .notice-item,
+html[data-theme="dark"] .attendance-summary-item,
+html[data-theme="dark"] .metric-card,
+html[data-theme="dark"] .report-table-scroll,
+html[data-theme="dark"] .operations-report-card,
+html[data-theme="dark"] .qr-scanner-panel {
+    border-color: #35443a;
+    color: #e6eee8;
+    background: #202a24;
+    background-image: none;
+}
+
+html[data-theme="dark"] .card h2,
+html[data-theme="dark"] .card h3,
+html[data-theme="dark"] .card h4,
+html[data-theme="dark"] .student-count-box h4,
+html[data-theme="dark"] .attendance-summary-item h4 {
+    color: #e6eee8;
+}
+
+html[data-theme="dark"] .muted,
+html[data-theme="dark"] .last-updated,
+html[data-theme="dark"] .global-search-help,
+html[data-theme="dark"] .global-search-results small,
+html[data-theme="dark"] .operations-report-filters label,
+html[data-theme="dark"] .attendance-summary-values span,
+html[data-theme="dark"] .attendance-summary-item > p,
+html[data-theme="dark"] .notice-item small,
+html[data-theme="dark"] .payment-history-item span,
+html[data-theme="dark"] .wallet-transaction-row small {
+    color: #b4c1b8;
+}
+
+html[data-theme="dark"] .manager-grid .card select,
+html[data-theme="dark"] .menu-column textarea,
+html[data-theme="dark"] .manager-form input,
+html[data-theme="dark"] .manager-form select,
+html[data-theme="dark"] .manager-form textarea,
+html[data-theme="dark"] .form-row input,
+html[data-theme="dark"] .form-row select,
+html[data-theme="dark"] .manager-list-tools input,
+html[data-theme="dark"] .manager-list-tools select,
+html[data-theme="dark"] .announcement-form input,
+html[data-theme="dark"] .announcement-form textarea,
+html[data-theme="dark"] .menu-card > input[type="date"],
+html[data-theme="dark"] .menu-card > select {
+    border-color: #46564b;
+    color: #e6eee8;
+    background: #17211b;
+}
+
+html[data-theme="dark"] .report-link {
+    border-color: #d4e5d8;
+    color: #173c2b;
+    background: #d9eadd;
+}
+
+html[data-theme="dark"] .manager-list-row,
+html[data-theme="dark"] .inventory-row,
+html[data-theme="dark"] .support-chat-form {
+    border-color: #35443a;
+}
+
+html[data-theme="dark"] .waste-trend-track {
+    background: #35443a;
+}
+
+html[data-theme="dark"] .global-search-panel summary,
+html[data-theme="dark"] .global-search-type,
+html[data-theme="dark"] .metric-card strong,
+html[data-theme="dark"] .big-number,
+html[data-theme="dark"] .count-number,
+html[data-theme="dark"] .wallet-card > p:first-of-type strong,
+html[data-theme="dark"] .attendance-summary-values strong {
+    color: #9bd9b2;
+}
+
+html[data-theme="dark"] .operations-report-filters input,
+html[data-theme="dark"] .operations-report-filters select,
+html[data-theme="dark"] .global-search-form input,
+html[data-theme="dark"] .form-group input,
+html[data-theme="dark"] .signup-form input,
+html[data-theme="dark"] .contact-form input,
+html[data-theme="dark"] .contact-form textarea,
+html[data-theme="dark"] #bookingDate,
+html[data-theme="dark"] input:not([type="checkbox"]):not([type="radio"]),
+html[data-theme="dark"] select,
+html[data-theme="dark"] textarea {
+    border-color: #46564b;
+    color: #e6eee8;
+    background-color: #17211b;
+}
+
+html[data-theme="dark"] input::placeholder,
+html[data-theme="dark"] textarea::placeholder {
+    color: #9aa99f;
+    opacity: 1;
+}
+
+html[data-theme="dark"] .type-btn.active {
+    color: #e6eee8;
+    background: #2b3a30;
+}
+
+html[data-theme="dark"] .mark-notice-read,
+html[data-theme="dark"] .meal-actions .qr-pass-btn {
+    border-color: #577461;
+    color: #b4e1c2;
+    background: #26372c;
+}
+
+html[data-theme="dark"] .announcement-unread {
+    color: #b4e1c2;
+    background: #2a4333;
+}
+
+html[data-theme="dark"] .demo-payment-warning {
+    color: #f3d89b;
+    background: #483a20;
+}
+
+html[data-theme="dark"] .operations-report-table th {
+    color: #e6eee8;
+    background: #29382e;
+}
+
+html[data-theme="dark"] .operations-report-table th,
+html[data-theme="dark"] .operations-report-table td,
+html[data-theme="dark"] table,
+html[data-theme="dark"] td,
+html[data-theme="dark"] th {
+    border-color: #39473d;
+}
+
+html[data-theme="dark"] tbody tr:nth-child(even) {
+    background: #202a24;
+}
+
+html[data-theme="dark"] .support-chat-panel {
+    border-color: #39473d;
+    background: #1e2922;
+}
+
+html[data-theme="dark"] .support-chat-privacy {
+    color: #bdc9c1;
+    background: #26332b;
+}
+
+html[data-theme="dark"] .support-chat-message.assistant {
+    color: #e1ebe4;
+    background: #2b3a30;
+}
+
+html[data-theme="dark"] .support-chat-form textarea {
+    border-color: #46564b;
+    color: #e6eee8;
+    background: #17211b;
+}
+
+html[data-theme="dark"] .support-chat-form {
+    border-color: #35443a;
+}
+
+html[data-theme="dark"] .theme-toggle {
+    border-color: #4a5a4f;
+    color: #e6eee8;
+    background: #24312a;
+    box-shadow: 0 8px 24px rgba(0, 0, 0, .36);
+}
+
+html[data-theme="dark"] .theme-toggle:hover {
+    background: #2b3b31;
+}
+
+html[data-theme="dark"] .theme-toggle:focus-visible {
+    outline-color: #f0bf57;
+}
+
+html[data-theme="dark"] .offline-page > main {
+    border-color: #39473d;
+    background: #202a24;
+}
+
+html[data-theme="dark"] .offline-page > main h1 {
+    color: #9bd9b2;
+}
+
+html[data-theme="dark"] .offline-page > main p {
+    color: #b4c1b8;
+}
+
+.theme-toggle {
+    position: fixed;
+    z-index: 850;
+    bottom: 24px;
+    left: 24px;
+    display: inline-flex;
+    min-height: 48px;
+    align-items: center;
+    gap: .55rem;
+    padding: .65rem 1rem;
+    border: 1px solid #d5ded9;
+    border-radius: 999px;
+    color: #20352e;
+    background: #fffdf8;
+    box-shadow: 0 8px 24px rgba(20, 50, 35, .18);
+    font: inherit;
+    font-size: .9rem;
+    font-weight: 700;
+    cursor: pointer;
+    transition: transform .18s ease, background-color .18s ease, color .18s ease;
+}
+
+.theme-toggle:hover {
+    transform: translateY(-2px);
+    background: #f2f7f3;
+}
+
+.theme-toggle:focus-visible {
+    outline: 3px solid #e8a53d;
+    outline-offset: 3px;
+}
+
+.theme-toggle-icon {
+    font-size: 1.15rem;
+    line-height: 1;
+}
+
+@media (max-width: 520px) {
+    .theme-toggle {
+        bottom: 16px;
+        left: 12px;
+        min-height: 44px;
+        padding: .55rem .8rem;
+        font-size: .84rem;
+    }
+}
+
+@media (prefers-reduced-motion: reduce) {
+    .theme-toggle {
+        transition: none;
+    }
+}

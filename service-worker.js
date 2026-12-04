@@ -1,8 +1,8 @@
-const CACHE_NAME = 'messmate-shell-v2';
+const CACHE_NAME = 'messmate-shell-v3';
 const SHELL_ASSETS = [
     '/', '/index.html', '/signup.html', '/offline.html', '/manifest.webmanifest',
-    '/css/main.css', '/css/brand-polish.css', '/css/signup.css',
-    '/js/auth.js', '/js/pwa.js', '/js/motion.js',
+    '/css/main.css', '/css/brand-polish.css', '/css/signup.css', '/css/theme.css',
+    '/js/auth.js', '/js/pwa.js', '/js/motion.js', '/js/theme.js',
     '/assets/messmate-mark.svg', '/assets/pwa-icon-192.png', '/assets/pwa-icon-512.png'
 ];
 const OFFLINE_DOCUMENTS = new Set(['/', '/index.html', '/signup.html']);

@@ -9,6 +9,13 @@ let visibleDutyIds = [];
 let complaintData = [];
 let supplierData = [];
 let orderData = [];
+window.registerCspAction('render-inventory-data', () => renderInventory(inventoryData));
+window.registerCspAction('render-waste-data', () => renderWaste(wasteData));
+window.registerCspAction('render-duty-data', () => renderDuties(dutyData));
+window.registerCspAction('render-supplier-data', () => renderSuppliers(supplierData));
+window.registerCspAction('render-purchase-order-data', () => renderPurchaseOrders(orderData));
+window.registerCspAction('render-complaint-data', () => renderComplaints(complaintData));
+const receivingOrderIds = new Set();
 
 async function api(path, options = {}) {
     const user = storedUser();
@@ -83,7 +90,7 @@ function renderInventory(data) {
         <div class="inventory-row"><strong>${escapeHtml(item.name)}</strong> · ${item.quantity} ${escapeHtml(item.unit)}
         <span class="${item.quantity <= item.minimumQuantity ? 'low-stock' : ''}">${item.quantity <= item.minimumQuantity ? ' · LOW STOCK' : ''}</span>
         <small> · Threshold ${item.minimumQuantity} ${escapeHtml(item.unit)} · Supplier ${escapeHtml(item.supplier || 'not set')}</small>
-        <div class="form-row"><input id="minimum-${item.id}" type="number" min="0" step="0.01" value="${item.minimumQuantity}" aria-label="Low stock threshold for ${escapeHtml(item.name)}"><input id="supplier-${item.id}" value="${escapeHtml(item.supplier || '')}" maxlength="100" aria-label="Supplier for ${escapeHtml(item.name)}"><button class="small-action" onclick="updateInventoryItem('${item.id}')">Save</button></div></div>`).join('') : '<p class="no-data">No stock items have been recorded.</p>';
+        <div class="form-row"><input id="minimum-${item.id}" type="number" min="0" step="0.01" value="${item.minimumQuantity}" aria-label="Low stock threshold for ${escapeHtml(item.name)}"><input id="supplier-${item.id}" value="${escapeHtml(item.supplier || '')}" maxlength="100" aria-label="Supplier for ${escapeHtml(item.name)}"><button class="small-action" ${cspActionAttributes('click', 'updateInventoryItem', [item.id])}>Save</button></div></div>`).join('') : '<p class="no-data">No stock items have been recorded.</p>';
     document.getElementById('transactionHistory').innerHTML = data.transactions.length ? data.transactions.slice(0, 8).map(item => `<div class="manager-list-row">${escapeHtml(item.itemName)} · ${escapeHtml(item.kind)} ${item.quantity} · ${new Date(item.createdAt).toLocaleDateString()}</div>`).join('') : '<p class="no-data">No stock movements yet.</p>';
 }
 
@@ -154,7 +161,7 @@ function renderWaste(data) {
         const discardedPercent = Math.max(0, Math.min(100, values.discarded / max * 100));
         const totalPercent = Math.max(2, Math.min(100, total / max * 100));
         const carbon = values.carbonRecords ? ` · ${values.carbonKgCo2e.toFixed(2)} kg CO₂e estimated` : '';
-        return `<div class="waste-trend-row"><span>${escapeHtml(date)}</span><div class="waste-trend-track" role="img" aria-label="${escapeHtml(date)}: ${values.surplus.toFixed(2)} kilograms surplus, ${values.discarded.toFixed(2)} kilograms discarded"><div class="waste-trend-total" style="width:${totalPercent}%"><div class="waste-trend-discarded" style="width:${total ? discardedPercent / total * 100 : 0}%"></div></div><small>${total.toFixed(2)} kg${carbon}</small></div></div>`;
+        return `<div class="waste-trend-row"><span>${escapeHtml(date)}</span><div class="waste-trend-track" role="img" aria-label="${escapeHtml(date)}: ${values.surplus.toFixed(2)} kilograms surplus, ${values.discarded.toFixed(2)} kilograms discarded"><progress class="waste-trend-total" max="100" value="${totalPercent}" aria-label="Total recorded waste"></progress><progress class="waste-trend-discarded" max="100" value="${discardedPercent}" aria-label="Discarded waste"></progress><small>${total.toFixed(2)} kg${carbon}</small></div></div>`;
     }).join('')}<small>Bars show recorded waste weight. CO₂e estimates include only entries with a supplied factor and source.</small>` : '<p class="no-data">Add measured records to see a waste trend.</p>';
     const carbonTrend = data.monthlyCarbon || [];
     if (carbonTrend.length) {
@@ -166,7 +173,7 @@ function renderWaste(data) {
             : '';
         document.getElementById('wasteTrend').insertAdjacentHTML('beforeend', `<section class="carbon-trend" aria-labelledby="carbonTrendTitle"><h4 id="carbonTrendTitle">Sourced CO₂e estimate by month</h4>${carbonTrend.map(row => {
             const percent = Math.max(2, Math.min(100, row.kgCo2e / maxCarbon * 100));
-            return `<div class="waste-trend-row"><span>${escapeHtml(row.month)}</span><div class="waste-trend-track" role="img" aria-label="${escapeHtml(row.month)}: ${row.kgCo2e.toFixed(3)} kilograms CO₂e estimated from ${row.records} sourced record(s)"><div class="waste-trend-total" style="width:${percent}%"></div><small>${row.kgCo2e.toFixed(2)} kg CO₂e · ${row.records} record(s)</small></div></div>`;
+            return `<div class="waste-trend-row"><span>${escapeHtml(row.month)}</span><div class="waste-trend-track" role="img" aria-label="${escapeHtml(row.month)}: ${row.kgCo2e.toFixed(3)} kilograms CO₂e estimated from ${row.records} sourced record(s)"><progress class="waste-trend-total" max="100" value="${percent}" aria-label="Sourced carbon estimate"></progress><small>${row.kgCo2e.toFixed(2)} kg CO₂e · ${row.records} record(s)</small></div></div>`;
         }).join('')}<small>${escapeHtml(comparison)} Estimates reflect only logged waste with a team-entered factor and source; they do not measure avoided emissions.</small></section>`);
     }
     const search = (document.getElementById('wasteSearch')?.value || '').trim().toLowerCase();
@@ -198,7 +205,7 @@ function renderDuties(duties) {
     visible.sort(sort === 'status' ? (a, b) => a.status.localeCompare(b.status) : sort === 'staff' ? (a, b) => a.assigneeUserId.localeCompare(b.assigneeUserId) : (a, b) => new Date(a.dueAt || '9999-12-31') - new Date(b.dueAt || '9999-12-31'));
     visibleDutyIds = visible.slice(0, 100).map(row => row.id);
     container.innerHTML = visible.length ? visible.map(row => `<div class="manager-list-row"><strong>${escapeHtml(row.title)}</strong><br><small>${escapeHtml(row.assigneeUserId)} · ${row.dueAt ? new Date(row.dueAt).toLocaleString() : 'No due date'} · ${escapeHtml(row.status)}</small></div>`).join('') : '<p class="no-data">No matching staff duties.</p>';
-    const bulkButton = document.querySelector('[onclick="updateVisibleDuties()"]');
+    const bulkButton = document.querySelector('[data-csp-action="updateVisibleDuties"]');
     if (bulkButton) bulkButton.disabled = !visibleDutyIds.length;
 }
 
@@ -222,8 +229,8 @@ function renderComplaints(complaints) {
     const sort = document.getElementById('complaintSort')?.value || 'newest';
     const visible = complaints.filter(row => (status === 'all' || row.status === status) && `${row.subject} ${row.description} ${row.userId}`.toLowerCase().includes(search));
     visible.sort(sort === 'oldest' ? (a, b) => new Date(a.timestamp) - new Date(b.timestamp) : sort === 'status' ? (a, b) => a.status.localeCompare(b.status) : (a, b) => new Date(b.timestamp) - new Date(a.timestamp));
-    container.innerHTML = visible.length ? visible.map(row => `<div class="manager-list-row"><strong>${escapeHtml(row.subject)}</strong><p>${escapeHtml(row.description)}</p><small>Student ${escapeHtml(row.userId)}</small>${row.hasAttachment ? `<p><a href="/api/complaints/${encodeURIComponent(row.id)}/image" target="_blank" rel="noopener">View attached photo</a></p>` : ''}<select aria-label="Complaint status" onchange="setComplaintStatus('${row.id}', this.value)"><option value="pending" ${row.status === 'pending' ? 'selected' : ''}>Pending</option><option value="in_progress" ${row.status === 'in_progress' ? 'selected' : ''}>In Progress</option><option value="resolved" ${row.status === 'resolved' ? 'selected' : ''}>Resolved</option></select></div>`).join('') : '<p class="no-data">No matching complaints.</p>';
-    const button = document.querySelector('[onclick="resolveVisibleComplaints()"]');
+    container.innerHTML = visible.length ? visible.map(row => `<div class="manager-list-row"><strong>${escapeHtml(row.subject)}</strong><p>${escapeHtml(row.description)}</p><small>Student ${escapeHtml(row.userId)}</small>${row.hasAttachment ? `<p><a href="/api/complaints/${encodeURIComponent(row.id)}/image" target="_blank" rel="noopener">View attached photo</a></p>` : ''}<select aria-label="Complaint status" ${cspActionAttributes('change', 'setComplaintStatus', [row.id, { type: 'value' }])}><option value="pending" ${row.status === 'pending' ? 'selected' : ''}>Pending</option><option value="in_progress" ${row.status === 'in_progress' ? 'selected' : ''}>In Progress</option><option value="resolved" ${row.status === 'resolved' ? 'selected' : ''}>Resolved</option></select></div>`).join('') : '<p class="no-data">No matching complaints.</p>';
+    const button = document.querySelector('[data-csp-action="resolveVisibleComplaints"]');
     if (button) button.disabled = !visible.some(row => row.status !== 'resolved');
 }
 
@@ -319,17 +326,25 @@ function renderPurchaseOrders(orders) {
     container.innerHTML = visible.length ? visible.map(row => {
         const fullyPriced = row.items.every(item => Number.isFinite(item.unitPrice));
         const total = fullyPriced ? row.items.reduce((sum, item) => sum + item.quantity * item.unitPrice, 0) : null;
-        return `<div class="manager-list-row"><strong>${escapeHtml(row.supplierName)}</strong> · ${row.items.map(item => `${escapeHtml(item.itemName)} x ${item.quantity}`).join(', ')} · ${escapeHtml(row.status)} · ${total === null ? 'Cost not recorded' : `Estimated order total ${managerCurrency(total)}`}${row.status === 'placed' ? `<button class="small-action" onclick="receivePurchaseOrder('${row.id}')">Mark received</button>` : ''}</div>`;
+        const receiving = receivingOrderIds.has(row.id);
+        return `<div class="manager-list-row"><strong>${escapeHtml(row.supplierName)}</strong> · ${row.items.map(item => `${escapeHtml(item.itemName)} x ${item.quantity}`).join(', ')} · ${escapeHtml(row.status)} · ${total === null ? 'Cost not recorded' : `Estimated order total ${managerCurrency(total)}`}${row.status === 'placed' ? `<button class="small-action" ${receiving ? 'disabled' : ''} ${cspActionAttributes('click', 'receivePurchaseOrder', [row.id])}>${receiving ? 'Receiving…' : 'Mark received'}</button>` : ''}</div>`;
     }).join('') : '<p class="no-data">No matching purchase orders.</p>';
 }
 
 async function receivePurchaseOrder(id) {
+    if (receivingOrderIds.has(id)) return;
+    receivingOrderIds.add(id);
+    renderPurchaseOrders(orderData);
     try {
         await api(`/api/purchase-orders/${id}/receive`, { method: 'PATCH' });
         const [inventory, orders] = await Promise.all([api('/api/inventory'), api('/api/purchase-orders')]);
         renderInventory(inventory);
         renderPurchaseOrders(orders.orders);
     } catch (error) { alert(error.message); }
+    finally {
+        receivingOrderIds.delete(id);
+        renderPurchaseOrders(orderData);
+    }
 }
 
 let liveRefreshTimer = null;

@@ -31,7 +31,6 @@
     }
 
     function indicator(state, text) {
-        ensureStyles();
         let node = document.getElementById('liveConnectionStatus');
         if (!node) {
             node = document.createElement('div');
@@ -66,14 +65,6 @@
         };
     }
 
-    function ensureStyles() {
-        if (document.getElementById('liveUpdateStyles')) return;
-        const style = document.createElement('style');
-        style.id = 'liveUpdateStyles';
-        style.textContent = `#liveConnectionStatus{position:fixed;right:18px;bottom:18px;z-index:3000;display:flex;align-items:center;gap:8px;padding:8px 12px;border-radius:999px;background:#17372f;color:#fff;font-size:.78rem;font-weight:700;box-shadow:0 8px 24px rgba(20,40,34,.18);transition:.2s}#liveConnectionStatus span{width:8px;height:8px;border-radius:50%;background:#ffc857}#liveConnectionStatus[data-state="live"] span{background:#67d391;box-shadow:0 0 0 4px rgba(103,211,145,.15)}#liveConnectionStatus[data-state="offline"] span{background:#ff7a66}@media(max-width:600px){#liveConnectionStatus{right:10px;bottom:10px}}@media(prefers-reduced-motion:reduce){#liveConnectionStatus{transition:none}}`;
-        document.head.appendChild(style);
-    }
-
     window.MessMateLive = {
         connect,
         disconnect() {
@@ -90,7 +81,6 @@
             stored = JSON.parse(localStorage.getItem('userInfo') || sessionStorage.getItem('userInfo') || 'null');
         } catch (_) {}
         if (stored?.type) connect();
-        ensureStyles();
     }
 
     if (document.readyState === 'loading') window.addEventListener('DOMContentLoaded', start, { once: true });

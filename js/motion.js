@@ -22,7 +22,7 @@
 
     targets.forEach((element, index) => {
         element.dataset.reveal = '';
-        element.style.setProperty('--reveal-delay', `${(index % 4) * 65}ms`);
+        element.dataset.revealDelay = String(index % 4);
         observer.observe(element);
     });
 })();
