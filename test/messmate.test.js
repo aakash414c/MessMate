@@ -109,6 +109,17 @@ test('seeded student credentials authenticate', async () => {
     assert.deepEqual(body.user, { userId: '240010130009', type: 'student' });
 });
 
+test('waste summary explains the monthly CO₂e estimate basis correctly', async () => {
+    const managerCookie = await login('BH4256838', 'manager');
+    const response = await fetch(`${BASE_URL}/api/waste`, {
+        headers: { cookie: managerCookie }
+    });
+    assert.equal(response.status, 200);
+    const body = await response.json();
+    assert.match(body.basis, /Monthly CO₂e estimates/);
+    assert.doesNotMatch(body.basis, /Γé/);
+});
+
 test('weak signup passwords are rejected', async () => {
     const response = await fetch(`${BASE_URL}/api/auth/register`, {
         method: 'POST',

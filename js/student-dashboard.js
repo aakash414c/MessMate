@@ -97,7 +97,7 @@ async function loadMenu(date = document.getElementById('bookingDate')?.value) {
         campusTimeZone = data.timeZone || campusTimeZone;
         lateBookingsAllowed = data.lateBookingsAllowed === true;
         const timezoneNote = document.getElementById('bookingTimezoneNote');
-        if (timezoneNote) timezoneNote.textContent = `${lateBookingsAllowed ? 'Late same-day bookings are enabled in demo mode. ' : 'Reserve or cancel meals before that meal’s cutoff. '}You can book up to 14 days ahead. Cutoffs use ${campusTimeZone}.`;
+        if (timezoneNote) timezoneNote.textContent = `${lateBookingsAllowed ? 'Late same-day bookings are enabled in demo mode. ' : ''}Reserve saves immediately. Select Cancel, then save your changes. You can book up to 14 days ahead. Cutoffs use ${campusTimeZone}.`;
         updateCutoffLabels();
     } catch (error) {
         alert(error.message);
@@ -163,6 +163,41 @@ function selectAttendance(meal, choice) {
             section.querySelector('.no-btn').classList.toggle('active', choice === 'no');
         }
     });
+}
+
+async function reserveMeal(meal) {
+    const dateInput = document.getElementById('bookingDate');
+    const date = dateInput.value;
+    const status = document.getElementById('bookingStatus');
+    const previousChoice = attendanceData[meal];
+
+    if (savedMealStatuses[meal] === 'booked') {
+        selectAttendance(meal, 'yes');
+        status.textContent = `${capitalize(meal)} is already reserved for ${date}.`;
+        return;
+    }
+
+    document.querySelectorAll('.attendance-btn').forEach(button => { button.disabled = true; });
+    dateInput.disabled = true;
+    status.textContent = `Reserving ${meal} for ${date}…`;
+
+    try {
+        const { booking } = await api('/api/bookings/me', {
+            method: 'PUT',
+            body: JSON.stringify({ date, meal, booked: true })
+        });
+        savedMealStatuses[meal] = booking.status;
+        selectAttendance(meal, 'yes');
+        qrEligibleMeals.add(meal);
+        updateQrPassButtons(date, savedMealStatuses);
+        status.textContent = `${capitalize(meal)} reserved for ${date}.`;
+    } catch (error) {
+        selectAttendance(meal, previousChoice);
+        status.textContent = `Could not reserve ${meal}: ${error.message}`;
+    } finally {
+        dateInput.disabled = false;
+        checkTimeLimits();
+    }
 }
 
 async function showQrPass(meal) {
@@ -438,7 +473,7 @@ async function loadBookings() {
                 ? 'Today’s cutoffs have passed, but late demo bookings remain open. QR passes can be scanned only on the booked date.'
                 : 'Today’s meal cutoffs have passed. Select a future date above to reserve; QR passes can be scanned only on the booked date.';
         } else if (!isToday) {
-            status.textContent = 'Select Reserve for each meal, then Save meal bookings. QR passes are valid only on the booked date.';
+            status.textContent = 'Reserve saves immediately. Select Cancel, then save your changes. QR passes are valid only on the booked date.';
         }
         for (const meal of ['breakfast', 'lunch', 'snacks', 'dinner']) {
             attendanceData[meal] = saved[meal] === 'booked' ? 'yes' : 'no';

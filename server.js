@@ -1576,7 +1576,7 @@ app.get('/api/waste', requireAuth, requireAnyRole('staff', 'manager', 'admin'), 
             }
             return result;
         }, { surplus: 0, discarded: 0, carbonKgCo2e: 0, carbonRecords: 0 });
-        res.json({ logs: logs.map(formatDoc), totals: { surplus: Number(totals.surplus.toFixed(2)), discarded: Number(totals.discarded.toFixed(2)), carbonKgCo2e: Number(totals.carbonKgCo2e.toFixed(2)), carbonRecords: totals.carbonRecords }, monthlyCarbon: monthlyCarbon.reverse().map(row => ({ month: row._id, kgCo2e: Number(row.kgCo2e.toFixed(3)), records: row.records })), basis: 'Waste totals cover the latest 200 recorded entries. Monthly COΓéée estimates cover the latest 12 months with sourced factors; both depend on staff-entered data and are not avoided-emissions measurements.' });
+        res.json({ logs: logs.map(formatDoc), totals: { surplus: Number(totals.surplus.toFixed(2)), discarded: Number(totals.discarded.toFixed(2)), carbonKgCo2e: Number(totals.carbonKgCo2e.toFixed(2)), carbonRecords: totals.carbonRecords }, monthlyCarbon: monthlyCarbon.reverse().map(row => ({ month: row._id, kgCo2e: Number(row.kgCo2e.toFixed(3)), records: row.records })), basis: 'Waste totals cover the latest 200 recorded entries. Monthly CO₂e estimates cover the latest 12 months with sourced factors; both depend on staff-entered data and are not avoided-emissions measurements.' });
     } catch (error) { next(error); }
 });
 

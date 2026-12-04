@@ -76,7 +76,7 @@
             <!-- Mess Attendance Card -->
             <div class="card attendance-card">
                 <h3>Meal bookings</h3>
-                <p class="attendance-subtitle" id="bookingTimezoneNote">Reserve or cancel meals before that meal’s cutoff. You can book up to 14 days ahead.</p>
+                <p class="attendance-subtitle" id="bookingTimezoneNote">Reserve saves immediately. Select Cancel, then save your changes. You can book up to 14 days ahead.</p>
                 <label for="bookingDate">Booking date</label>
                 <input type="date" id="bookingDate" onchange="bookingDateChanged()">
                 <p id="bookingStatus" role="status" aria-live="polite"></p>
@@ -92,7 +92,7 @@
                         </div>
                     </div>
                     <div class="meal-attendance">
-                        <button class="attendance-btn yes-btn active" onclick="selectAttendance('breakfast', 'yes')">Reserve</button>
+                        <button class="attendance-btn yes-btn active" onclick="reserveMeal('breakfast')">Reserve</button>
                         <button class="attendance-btn no-btn" onclick="selectAttendance('breakfast', 'no')">Cancel</button>
                     </div>
                     <p class="time-limit" id="breakfastTime">Choosing time till ->7:30AM</p>
@@ -110,7 +110,7 @@
                         </div>
                     </div>
                     <div class="meal-attendance">
-                        <button class="attendance-btn yes-btn active" onclick="selectAttendance('lunch', 'yes')">Reserve</button>
+                        <button class="attendance-btn yes-btn active" onclick="reserveMeal('lunch')">Reserve</button>
                         <button class="attendance-btn no-btn" onclick="selectAttendance('lunch', 'no')">Cancel</button>
                     </div>
                     <p class="time-limit" id="lunchTime">Choosing time till ->10:30AM</p>
@@ -128,7 +128,7 @@
                         </div>
                     </div>
                     <div class="meal-attendance">
-                        <button class="attendance-btn yes-btn active" onclick="selectAttendance('snacks', 'yes')">Reserve</button>
+                        <button class="attendance-btn yes-btn active" onclick="reserveMeal('snacks')">Reserve</button>
                         <button class="attendance-btn no-btn" onclick="selectAttendance('snacks', 'no')">Cancel</button>
                     </div>
                     <p class="time-limit" id="snacksTime">Choosing time till ->3:00PM</p>
@@ -146,7 +146,7 @@
                         </div>
                     </div>
                     <div class="meal-attendance">
-                        <button class="attendance-btn yes-btn active" onclick="selectAttendance('dinner', 'yes')">Reserve</button>
+                        <button class="attendance-btn yes-btn active" onclick="reserveMeal('dinner')">Reserve</button>
                         <button class="attendance-btn no-btn" onclick="selectAttendance('dinner', 'no')">Cancel</button>
                     </div>
                     <p class="time-limit" id="dinnerTime">Choosing time till ->5:30PM</p>
